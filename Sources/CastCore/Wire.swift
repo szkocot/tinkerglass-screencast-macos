@@ -1,8 +1,9 @@
 import Foundation
 
-public struct Endpoint: Equatable {
+public struct Endpoint: Hashable {
     public let host: String
     public let port: UInt16
+    public var label: String { port == 47800 ? host : "\(host):\(port)" }
     public init?(_ text: String) {
         let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":", omittingEmptySubsequences: false)
         guard (1...2).contains(parts.count) else { return nil }

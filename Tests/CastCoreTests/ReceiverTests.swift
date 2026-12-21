@@ -5,11 +5,14 @@ import XCTest
 @testable import CastCore
 
 final class ReceiverTests: XCTestCase {
-    func testTCPHelloThenRealH264() throws {
+    func testOneTCPConnectionDeliversH264ToTwoDisplaySinks() throws {
         let fixture = try XCTUnwrap(Bundle.module.url(forResource: "blue", withExtension: "h264", subdirectory: "Fixtures"))
         let video = try Data(contentsOf: fixture)
         let ready = expectation(description: "loopback listener is ready")
-        let play = expectation(description: "native receiver accepts H.264 sample")
+        let play = expectation(description: "both display sinks accept the H.264 sample")
+        play.expectedFulfillmentCount = 2
+        let connection = expectation(description: "only one TCP connection")
+        connection.assertForOverFulfill = true
         let live = expectation(description: "playing status is reported")
         let q = DispatchQueue(label: "screencast.mock-goggles")
         let listener = try NWListener(using: .tcp)
@@ -19,6 +22,7 @@ final class ReceiverTests: XCTestCase {
             if case .failed(let error) = state { XCTFail(error.localizedDescription); ready.fulfill() }
         }
         listener.newConnectionHandler = { peer in
+            connection.fulfill()
             peer.start(queue: q)
             peer.receive(minimumIncompleteLength: 28, maximumLength: 28) { data, _, _, _ in
                 guard let data, data.count == 28 else { XCTFail("incomplete HELO"); peer.cancel(); return }
@@ -39,18 +43,24 @@ final class ReceiverTests: XCTestCase {
         wait(for: [ready], timeout: 3)
         let port = try XCTUnwrap(listener.port)
         let endpoint = try XCTUnwrap(Endpoint("127.0.0.1:\(port.rawValue)"))
+        let fanout = SampleFanout<CMSampleBuffer>()
+        for _ in 0..<2 {
+            fanout.add { sample in
+                XCTAssertEqual(CMSampleBufferGetNumSamples(sample), 1)
+                play.fulfill()
+                return true
+            }
+        }
         let receiver = Receiver(endpoint: endpoint, onState: { state in
             if case .playing(let dimensions) = state {
                 XCTAssertEqual(dimensions, "64 × 64 · 25 fps"); live.fulfill()
             }
         }, onSample: { sample in
-            XCTAssertEqual(CMSampleBufferGetNumSamples(sample), 1)
-            play.fulfill()
-            return true
+            fanout.offer(sample, isKey: true)
         })
         defer { receiver.stop() }
         receiver.start()
-        wait(for: [play, live], timeout: 5)
+        wait(for: [connection, play, live], timeout: 5)
     }
 
     func testUpstreamHelloWhenSuppliedByCI() throws {

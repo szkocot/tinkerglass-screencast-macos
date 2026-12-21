@@ -11,173 +11,146 @@ struct ScreenCastApp: App {
     }
 }
 
-final class CastModel: ObservableObject, Identifiable {
-    let id = UUID()
-    @Published var address: String
-    @Published private(set) var status = "Connect your Mac to the goggles’ hotspot, then start Screen Cast on the goggles."
-    @Published private(set) var connected = false
-    @Published private(set) var metrics: StreamMetrics?
-    @Published private(set) var showVideo = false
-    @Published private(set) var surface = AVSampleBufferDisplayLayer()
-    private(set) var activeEndpoint: Endpoint?
-    private var service: Receiver?
-    private var session = UUID()
-
-    init(address: String = "") { self.address = address }
-
-    func connect(isInUse: (Endpoint) -> Bool) {
-        guard service == nil else { return }
-        guard let endpoint = Endpoint(address) else {
-            status = "Enter an IPv4 address, optionally with a port (for example 192.168.4.1:47800)."
-            return
-        }
-
-        guard !isInUse(endpoint) else {
-            status = "This address is already connected in another source."
-            return
-        }
-        activeEndpoint = endpoint
-
-        let layer = AVSampleBufferDisplayLayer()
-        layer.videoGravity = .resizeAspect
-        surface = layer
-        let renderer = layer.sampleBufferRenderer
-        let id = UUID()
-        session = id
-        showVideo = false
-        metrics = nil
-        connected = true
-        status = "Connecting…"
-        service = Receiver(endpoint: endpoint, onState: { [weak self] state in
-            DispatchQueue.main.async {
-                guard let self, self.session == id else { return }
-                switch state {
-                case .connecting: self.status = "Connecting…"
-                case .waitingForVideo: self.status = "Connected · waiting for video…"
-                case .playing(let video): self.status = "Live · \(video)"; self.showVideo = true
-                case .ended(let reason):
-                    self.status = reason; self.connected = false; self.showVideo = false; self.service = nil; self.activeEndpoint = nil
-                }
-            }
-        }, onSample: { sample in
-            if renderer.requiresFlushToResumeDecoding {
-                renderer.flush()
-                return false
-            }
-            guard renderer.isReadyForMoreMediaData else { return false }
-            renderer.enqueue(sample)
-            return true
-        }, onMetrics: { [weak self] metrics in
-            DispatchQueue.main.async {
-                guard let self, self.session == id else { return }
-                self.metrics = metrics
-            }
-        })
-        service?.start()
-    }
-
-    func disconnect() {
-        session = UUID()
-        service?.stop()
-        service = nil
-        activeEndpoint = nil
-        showVideo = false
-        connected = false
-        status = "Disconnected"
-    }
-
-    deinit { service?.stop() }
-}
-
 struct CastWindow: View {
-    @State private var sources = [CastModel(address: "192.168.4.1")]
+    @StateObject private var grid = CastGrid()
+    @AppStorage("savedScreenCastSources") private var saved = "192.168.4.1"
+    @State private var managing = false
 
     var body: some View {
+        let tiles = grid.tiles
         VStack(spacing: 0) {
             HStack {
-                Label("\(sources.count) / \(SourceGrid.limit) sources", systemImage: "rectangle.split.2x2")
+                Label("\(tiles.count) / \(SourceGrid.limit) sources", systemImage: "rectangle.split.2x2")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button {
-                    if sources.count < SourceGrid.limit { sources.append(CastModel()) }
+                Button("Manage Addresses…") { managing = true }
+                Menu {
+                    ForEach(SavedSources(saved).entries, id: \.self) { endpoint in
+                        Button(endpoint.label) { grid.add(endpoint) }
+                    }
+                    Divider()
+                    Button("Add Address…") { managing = true }
                 } label: {
                     Label("Add Source", systemImage: "plus")
                 }
-                .disabled(sources.count >= SourceGrid.limit)
+                .fixedSize()
+                .disabled(tiles.count >= SourceGrid.limit)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             Divider()
-            GeometryReader { proxy in
-                let rows = SourceGrid.rows(for: sources.count)
-                let columns = rows.first?.count ?? 1
-                let gap: CGFloat = 6
-                let width = max(0, (proxy.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
-                let height = max(0, (proxy.size.height - gap * CGFloat(rows.count - 1)) / CGFloat(rows.count))
-                ZStack(alignment: .topLeading) {
-                    // Stable model IDs keep surviving video surfaces mounted when a tile moves.
-                    ForEach(Array(sources.enumerated()), id: \.element.id) { index, model in
-                        CastTile(model: model, index: index,
-                                 canRemove: sources.count > 1, compact: sources.count > 1,
-                                 isInUse: { endpoint in
-                                     sources.contains { $0.id != model.id && $0.activeEndpoint == endpoint }
-                                 },
-                                 remove: {
-                                     guard sources.count > 1 else { return }
-                                     model.disconnect()
-                                     sources.removeAll { $0.id == model.id }
-                                 })
-                        .frame(width: width, height: height)
-                        .position(x: width / 2 + CGFloat(index % columns) * (width + gap),
-                                  y: height / 2 + CGFloat(index / columns) * (height + gap))
+            if tiles.isEmpty {
+                ContentUnavailableView("No Sources", systemImage: "video",
+                    description: Text("Choose a saved address under Add Source. Choose it again to mirror that feed."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GeometryReader { proxy in
+                    let rows = SourceGrid.rows(for: tiles.count)
+                    let columns = rows[0].count
+                    let gap: CGFloat = 6
+                    let width = max(0, (proxy.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
+                    let height = max(0, (proxy.size.height - gap * CGFloat(rows.count - 1)) / CGFloat(rows.count))
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(tiles.enumerated()), id: \.element.id) { index, tile in
+                            CastTile(feed: tile.feed, surface: tile.layer, index: index,
+                                     compact: tiles.count > 1, remove: { grid.remove(tile.id) })
+                                .frame(width: width, height: height)
+                                .position(x: width / 2 + CGFloat(index % columns) * (width + gap),
+                                          y: height / 2 + CGFloat(index / columns) * (height + gap))
+                        }
                     }
+                    .frame(width: proxy.size.width, height: proxy.size.height)
                 }
-                .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
-        .frame(minWidth: sources.count > 1 ? 760 : 500,
-               minHeight: sources.count >= 3 ? 490 : 340)
-        .onDisappear { sources.forEach { $0.disconnect() } }
+        .frame(minWidth: tiles.count > 1 ? 760 : 500,
+               minHeight: tiles.count >= 3 ? 490 : 340)
+        .sheet(isPresented: $managing) {
+            AddressBook(storage: $saved)
+        }
+        .onDisappear { grid.close() }
+    }
+}
+
+struct AddressBook: View {
+    @Binding var storage: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var input = ""
+    @State private var notice = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Saved Addresses").font(.headline)
+            HStack {
+                TextField("IPv4 address or IPv4:port", text: $input).textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                Button("Save Address", action: add)
+                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if !notice.isEmpty { Text(notice).font(.caption).foregroundStyle(.secondary) }
+            List(SavedSources(storage).entries, id: \.self) { source in
+                HStack {
+                    Text(source.label).monospacedDigit()
+                    Spacer()
+                    Button(role: .destructive) {
+                        var list = SavedSources(storage)
+                        list.remove(source)
+                        storage = list.storage
+                    } label: { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Forget \(source.label)")
+                }
+            }
+            Text("Removing a saved address does not close its open tiles.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16).frame(width: 440, height: 330)
+    }
+
+    private func add() {
+        guard let endpoint = Endpoint(input) else {
+            notice = "Enter an IPv4 address, optionally followed by :port."
+            return
+        }
+        var list = SavedSources(storage)
+        if list.add(endpoint) {
+            storage = list.storage
+            input = ""
+            notice = "Saved \(endpoint.label)."
+        } else {
+            notice = "\(endpoint.label) is already saved. You can choose it more than once in Add Source."
+        }
     }
 }
 
 struct CastTile: View {
-    @ObservedObject var model: CastModel
+    @ObservedObject var feed: CastFeed
+    let surface: AVSampleBufferDisplayLayer
     let index: Int
-    let canRemove: Bool
     let compact: Bool
-    let isInUse: (Endpoint) -> Bool
     let remove: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Text("Source \(index + 1)").font(.caption).foregroundStyle(.secondary)
-                    .fixedSize()
-                TextField("Goggles IP", text: $model.address)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 250)
-                    .disabled(model.connected)
-                    .onSubmit { model.connect(isInUse: isInUse) }
-                if model.connected {
-                    Button("Disconnect") { model.disconnect() }
-                } else {
-                    Button("Connect") { model.connect(isInUse: isInUse) }
-                        .disabled(model.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+            HStack(spacing: 8) {
+                Text("Source \(index + 1)").font(.caption).foregroundStyle(.secondary).fixedSize()
+                Text(feed.endpoint.label).monospacedDigit().lineLimit(1)
                 Spacer(minLength: 0)
-                if canRemove {
-                    Button(action: remove) {
-                        Image(systemName: "xmark.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Remove source")
-                    .accessibilityLabel("Remove source \(index + 1)")
+                if !feed.connected { Button("Reconnect") { feed.connect() } }
+                Button(action: remove) {
+                    Image(systemName: "xmark.circle")
                 }
+                .buttonStyle(.borderless)
+                .help("Remove tile")
+                .accessibilityLabel("Remove source \(index + 1)")
             }.padding(compact ? 8 : 12)
             ZStack {
                 Color.black
-                if model.showVideo {
-                    DisplayView(surface: model.surface)
+                if feed.showVideo {
+                    DisplayView(surface: surface)
                         .accessibilityLabel("Live video for source \(index + 1)")
                 } else {
                     Image(systemName: "video")
@@ -187,9 +160,9 @@ struct CastTile: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 5) {
-                Text(model.status).font(.callout).foregroundStyle(.secondary)
-                    .lineLimit(compact ? 1 : 2).help(model.status)
-                MetricsBar(metrics: model.metrics)
+                Text(feed.status).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(compact ? 1 : 2).help(feed.status)
+                MetricsBar(metrics: feed.metrics)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(compact ? 8 : 12)
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
