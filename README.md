@@ -2,7 +2,9 @@
 
 An unofficial, native Apple Silicon receiver for the **existing** TinkerGlass Screen Cast service on DJI Goggles 3. It plays H.264 liveview over Wi-Fi. No Node.js, ffmpeg, driver or USB cable is needed by the app. It does not install or modify anything on the goggles.
 
-![TinkerGlass Screen Cast for macOS displaying a live 1080p60 feed from DJI Goggles 3](docs/screencast.jpg)
+![TinkerGlass Screen Cast for macOS showing one live DJI Goggles 3 feed mirrored across four tiles](docs/screencast.jpg)
+
+*The screenshot shows one feed mirrored in the 2×2 layout.*
 
 ## Use it
 
