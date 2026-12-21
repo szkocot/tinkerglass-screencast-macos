@@ -1,0 +1,31 @@
+# TinkerGlass Screen Cast for macOS
+
+An unofficial, native Apple Silicon receiver for the **existing** TinkerGlass Screen Cast service on DJI Goggles 3. It plays H.264 liveview over Wi-Fi. No Node.js, ffmpeg, driver or USB cable is needed by the app. It does not install or modify anything on the goggles.
+
+## Use it
+
+1. Enable Network and **Screen Cast** on the goggles. Connect the Mac to the goggles’ hotspot, or connect both devices to the same trusted Wi-Fi network. Consider 2.4 GHz for the hotspot if 5 GHz Wi-Fi interferes with analog reception.
+2. Open the app and enter the goggles’ IP. The default `192.168.4.1` is for the default hotspot. You can also use `IP:port` if you changed the port (default `47800`).
+3. Click **Connect**. Confirm local network access in macOS if requested. Use the Mac for preview, not as the primary FPV display.
+
+Requires Apple Silicon and macOS 14+. This is a video-only, unencrypted LAN protocol; don't expose the goggles’ Screen Cast port to the internet. This app targets upstream Screen Cast protocol v5; earlier protocol versions are not supported. No audio, network discovery, recording, stream overlays or raw NV12 mode.
+
+## Download or build
+
+The **Build macOS app** workflow uploads an arm64 ZIP containing the `.app`. The app is ad-hoc signed, **not notarized**. If Gatekeeper declines the download, build the audited source locally rather than disabling system protections.
+
+```sh
+swift test
+./scripts/build-app.sh
+```
+
+With Node.js 26, run the additional upstream check used by CI:
+
+```sh
+npm ci --allow-remote=root --ignore-scripts --omit=optional
+TG_UPSTREAM_HELO="$(node scripts/upstream-hello.mjs)" swift test
+```
+
+The pinned [upstream TinkerGlass repository](https://github.com/tinkerglass-org/tinkerglass) is a GitHub npm development dependency for protocol conformance. It is not bundled or executed on the goggles by this app. Native tests exercise the real receiver against a loopback mock sender with a generated H.264 frame; this doesn't substitute for a test on physical goggles.
+
+This project is not affiliated with DJI or the TinkerGlass maintainers.

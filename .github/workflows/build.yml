@@ -1,0 +1,32 @@
+name: Build macOS app
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Fetch pinned TinkerGlass protocol dependency
+        run: npm ci --allow-remote=root --ignore-scripts --omit=optional --no-fund --no-audit
+      - name: Test wire compatibility, native video and loopback TCP
+        run: |
+          TG_UPSTREAM_HELO="$(node --disable-warning=ExperimentalWarning scripts/upstream-hello.mjs)"
+          export TG_UPSTREAM_HELO
+          swift test
+      - name: Build and verify signed arm64 app
+        run: ./scripts/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tinkerglass-screencast-macos-arm64
+          path: dist/tinkerglass-screencast-macos-arm64.zip
+          if-no-files-found: error

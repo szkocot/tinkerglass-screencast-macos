@@ -1,0 +1,9 @@
+{
+  "name": "tinkerglass-screencast-macos-protocol-check",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "devDependencies": {
+    "tinkerglass": "https://codeload.github.com/tinkerglass-org/tinkerglass/tar.gz/52e7838fc148bb2c7fbd013d814714e139453078"
+  }
+}
