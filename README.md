@@ -1,12 +1,34 @@
-# TinkerGlass Screen Cast for macOS
+# TinkerGlass Screen Cast Viewer
 
-An unofficial, native Apple Silicon receiver for the **existing** TinkerGlass Screen Cast service on DJI Goggles 3. It plays H.264 liveview over Wi-Fi. No Node.js, ffmpeg, driver or USB cable is needed by the app. It does not install or modify anything on the goggles.
+An unofficial viewer for the **existing** TinkerGlass Screen Cast service on DJI Goggles 3. Use the native Apple Silicon app, or install the web viewer as a PWA and run a small local bridge on macOS, Windows, or Linux. Both play H.264 liveview over Wi-Fi without changing the goggles.
 
 ![TinkerGlass Screen Cast for macOS showing one live DJI Goggles 3 feed mirrored across four tiles](docs/screencast.jpg)
 
 *The screenshot shows one feed mirrored in the 2×2 layout.*
 
-## Use it
+## Web viewer (Chrome or Edge)
+
+1. While online, open the [web viewer](https://szkocot.github.io/tinkerglass-screencast-viewer/) and install it from Chrome or Edge. Open it once and wait for its offline-ready indicator before disconnecting from the internet.
+2. Download the matching **bridge** archive from [GitHub Releases](https://github.com/szkocot/tinkerglass-screencast-viewer/releases/latest), extract it, and run `tinkerglass-bridge` (`tinkerglass-bridge.exe` on Windows). Keep that terminal window open. On macOS or Linux, run `./tinkerglass-bridge` from the extracted folder; on Windows PowerShell, run `.\tinkerglass-bridge.exe` from that folder. No Node.js, Go, or ffmpeg is required to run the prebuilt bridge.
+3. Switch the computer to the goggles’ hotspot (or use a trusted shared Wi-Fi network), then turn on **Screen Cast** in the goggles. Paste the pairing token printed by the bridge into the web viewer and allow local network access if the browser asks. Use **Add Source** to open the saved hotspot address (`192.168.4.1`), or save the goggles’ LAN address under **Manage Addresses…** first.
+
+The PWA runs from its local cache when the goggles’ hotspot has no internet. The browser only connects to the bridge on this computer; video doesn’t pass through GitHub or another server. The bridge binds to `127.0.0.1:47802` only and accepts user-entered private IPv4 endpoints (RFC 1918), not hostnames. A restart prints a new pairing token. Only share it with the viewer on this computer. The bridge is not notarized on macOS. If your OS blocks a downloaded binary, build from source rather than disabling system protections.
+
+**Testers wanted:** The browser and bridge were tested end to end on macOS with a simulated Screen Cast stream, including playback after taking the app’s HTTPS server offline. Physical goggles have not been tested with the web viewer yet. Windows and Linux bridge builds are available for testing, but playback on those systems has not been verified. If you try them with physical goggles, please report the OS, CPU architecture, browser version, network mode (hotspot or LAN), and number of sources in [Issues](https://github.com/szkocot/tinkerglass-screencast-viewer/issues). Don’t include pairing tokens.
+
+### Build and test the bridge
+
+With Go 1.25 or newer:
+
+```sh
+cd bridge
+go test ./...
+go build -o tinkerglass-bridge .
+```
+
+On Windows use `go build -o tinkerglass-bridge.exe .`. Chrome or Edge requires WebCodecs with H.264 support for playback. From the repository root, `node --test web/tests/*.test.mjs` runs the web unit tests. On macOS, `node scripts/test-pwa-browser.mjs` runs the offline video smoke test with an isolated Chrome profile and generated footage (requires Go, Node 24+, Chrome, FFmpeg and OpenSSL).
+
+## Native macOS app
 
 1. Enable Network and **Screen Cast** on the goggles. Connect the Mac to the goggles’ hotspot, or connect both devices to the same trusted Wi-Fi network. Consider 2.4 GHz for the hotspot if 5 GHz Wi-Fi interferes with analog reception.
 2. Open **Manage Addresses…** and save the goggles’ IP. The default hotspot address `192.168.4.1` is prefilled. Use `IP:port` if you changed the stream port (default `47800`).
@@ -16,7 +38,7 @@ Requires Apple Silicon and macOS 14+. This is a video-only, unencrypted LAN prot
 
 ## Download or build
 
-Download the arm64 ZIP from [GitHub Releases](https://github.com/szkocot/tinkerglass-screencast-macos/releases/latest). GitHub Actions builds the ZIP containing the `.app`. The app is ad-hoc signed, **not notarized**. If Gatekeeper declines the download, build the audited source locally rather than disabling system protections.
+Download the arm64 ZIP from [GitHub Releases](https://github.com/szkocot/tinkerglass-screencast-viewer/releases/latest). GitHub Actions builds the ZIP containing the `.app`. The app is ad-hoc signed, **not notarized**. If Gatekeeper declines the download, build the audited source locally rather than disabling system protections.
 
 ```sh
 swift test

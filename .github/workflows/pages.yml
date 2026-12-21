@@ -1,0 +1,46 @@
+name: Publish release web viewer
+on:
+  push:
+    tags: ['v0.[1-9]*', 'v[1-9]*']
+permissions:
+  contents: read
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Verify and stage the release PWA
+        run: |
+          node --test web/tests/*.test.mjs
+          mkdir -p _site
+          cp web/*.html web/*.css web/*.mjs web/sw.js web/*.webmanifest web/icon-*.png _site/
+          # Every release gets a new shell cache, even when sw.js source is unchanged.
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sed -i "s/const cacheName = prefix + '1';/const cacheName = prefix + '$GITHUB_REF_NAME';/" _site/sw.js
+          grep -F "const cacheName = prefix + '$GITHUB_REF_NAME';" _site/sw.js
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

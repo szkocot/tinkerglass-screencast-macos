@@ -1,0 +1,234 @@
+import { Wire, annexB, avcCodec } from './wire.mjs';
+
+const BRIDGE = 'http://127.0.0.1:47802';
+const NETWORK_HELP = 'Cannot reach the local bridge. Start it, confirm this app’s origin is allowed, and allow local network access in Chrome or Edge.';
+const ERRORS = {
+  400: 'The bridge rejected this private IPv4 address or port.',
+  401: 'Bridge token rejected. Copy the current token from the running bridge.',
+  403: 'The bridge denied access. Check the allowed website origin and browser local network permission.',
+  429: 'The bridge is at its stream limit.',
+  502: 'The bridge could not connect to the goggles. Check the address, Wi-Fi and Screen Cast.',
+  503: 'The bridge is busy or at its stream limit.',
+  504: 'The goggles did not respond. Check the address, Wi-Fi and Screen Cast.'
+};
+
+async function bridgeRequest(path, token, signal) {
+  let response;
+  try {
+    response = await fetch(BRIDGE + path, {
+      headers: { Authorization: 'Bearer ' + token },
+      signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
+      referrerPolicy: 'no-referrer'
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error(NETWORK_HELP);
+  }
+  if (!response.ok) {
+    if (response.body) void response.body.cancel().catch(() => {});
+    throw new Error(ERRORS[response.status] || 'Local bridge returned HTTP ' + response.status + '.');
+  }
+  return response;
+}
+
+export async function checkBridge(token, signal) {
+  const timeout = AbortSignal.timeout(6000);
+  const response = await bridgeRequest('/v1/health', token, signal ? AbortSignal.any([signal, timeout]) : timeout);
+  if (response.body) void response.body.cancel().catch(() => {});
+}
+
+const same = (a, b) => a && a.length === b.length && a.every((value, i) => value === b[i]);
+
+function keyAccessUnit(sps, pps, nals) {
+  const parts = [sps, pps, ...nals.filter(nal => ![7, 8, 9].includes(nal[0] & 31))];
+  const result = new Uint8Array(parts.reduce((size, nal) => size + nal.length + 4, 0));
+  let i = 0;
+  for (const nal of parts) {
+    result[i + 3] = 1;
+    result.set(nal, i + 4);
+    i += nal.length + 4;
+  }
+  return result;
+}
+
+export class Feed {
+  constructor(address, onChange, onFrame) {
+    this.address = address;
+    this.onChange = onChange;
+    this.onFrame = onFrame;
+    this.status = 'Connect the local bridge to start this source.';
+    this.metrics = null;
+  }
+
+  stop(status = 'Disconnected.') {
+    const current = this.run;
+    this.run = null;
+    if (current) {
+      current.controller.abort();
+      clearInterval(current.timer);
+      this.closeDecoder(current);
+    }
+    this.status = status;
+    this.onChange(this);
+  }
+
+  closeDecoder(run) {
+    const decoder = run.decoder;
+    run.decoder = null;
+    if (decoder && decoder.state !== 'closed') decoder.close();
+  }
+
+  connect(token) {
+    this.metrics = null;
+    this.stop(token ? 'Connecting…' : 'Connect the local bridge to start this source.');
+    if (!token) return;
+    if (!globalThis.VideoDecoder || !globalThis.EncodedVideoChunk) {
+      this.stop('H.264 WebCodecs needs Chrome or Edge on HTTPS or localhost.');
+      return;
+    }
+    const now = performance.now();
+    const run = {
+      controller: new AbortController(), started: now, sampled: now,
+      bytes: 0, frames: 0, skipped: 0, peak: 0, frameIndex: 0
+    };
+    this.run = run;
+    this.onChange(this);
+    run.timer = setInterval(() => this.tick(run), 1000);
+    void this.read(run, token);
+  }
+
+  tick(run) {
+    const now = performance.now();
+    if (run.lastFrame ? now - run.lastFrame > 6000 : now - run.started > 10000) {
+      this.stop(run.lastFrame
+        ? 'Video stopped. Check the goggles and Wi-Fi, then reconnect.'
+        : run.format
+          ? 'No decodable video. Check that the goggles show a live image.'
+          : 'No Screen Cast reply. Check the bridge, goggles address, Wi-Fi and Screen Cast.');
+      return;
+    }
+    if (!run.format) return;
+    const seconds = (now - run.sampled) / 1000;
+    const bitrate = run.bytes * 8 / 1e6 / seconds;
+    run.peak = Math.max(run.peak, bitrate);
+    this.metrics = {
+      fps: run.frames / seconds, dropped: run.skipped + (run.reportedDrops ?? 0),
+      gogglesStats: run.reportedDrops !== undefined, bitrate, peak: run.peak
+    };
+    run.frames = run.bytes = 0;
+    run.sampled = now;
+    this.onChange(this);
+  }
+
+  async read(run, token) {
+    const signal = run.controller.signal;
+    let reader;
+    try {
+      const response = await bridgeRequest('/v1/stream?' + new URLSearchParams({ address: this.address }), token, signal);
+      this.status = 'Waiting for Screen Cast v5…';
+      this.onChange(this);
+      const value = response.headers.get('X-Cast-Nonce');
+      const nonce = Number(value);
+      if (!value || !/^[0-9]{1,10}$/.test(value) || nonce < 1 || nonce > 0xffffffff || !response.body)
+        throw new Error('Invalid bridge stream: missing response body or nonce.');
+      reader = response.body.getReader();
+      const wire = new Wire(nonce);
+      while (!signal.aborted) {
+        const { value: bytes, done } = await reader.read();
+        if (signal.aborted) return;
+        if (done) throw new Error('The Screen Cast stream closed.');
+        for (const message of wire.read(bytes)) {
+          if (signal.aborted) return;
+          switch (message.type) {
+            case 'info': {
+              const previous = run.format;
+              if (previous && (previous.width !== message.width || previous.height !== message.height || previous.fps !== message.fps))
+                this.closeDecoder(run);
+              run.format = message;
+              if (!run.lastFrame) {
+                this.status = 'Waiting for an H.264 keyframe…';
+                this.onChange(this);
+              }
+              break;
+            }
+            case 'frame': this.decode(run, message); break;
+            case 'stats': run.reportedDrops = message.dropped; break;
+            case 'end': throw new Error(message.reason ? 'Screen Cast ended: ' + message.reason : 'The goggles ended Screen Cast.');
+          }
+        }
+      }
+    } catch (error) {
+      if (this.run === run) this.stop(error.message || 'Screen Cast connection failed.');
+    } finally {
+      if (reader) {
+        void reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+    }
+  }
+
+  decode(run, { sequence, data }) {
+    run.bytes += data.length;
+    if (run.sequence !== undefined && ((run.sequence + 1) >>> 0) !== sequence) this.closeDecoder(run);
+    run.sequence = sequence;
+    const nals = annexB(data);
+    let idr = false, picture = false;
+    for (const nalu of nals) {
+      const type = nalu[0] & 31;
+      if (type === 7 && !same(run.sps, nalu)) {
+        if (nalu.length > 65_536) throw new Error('Invalid H.264 sequence parameters.');
+        run.sps = nalu.slice();
+        this.closeDecoder(run);
+      }
+      if (type === 8 && !same(run.pps, nalu)) {
+        if (nalu.length > 65_536) throw new Error('Invalid H.264 picture parameters.');
+        run.pps = nalu.slice();
+        this.closeDecoder(run);
+      }
+      picture ||= type === 1 || type === 5;
+      idr ||= type === 5;
+    }
+    if (!picture) return;
+    // Keep the preview current. After throwing away queued frames, wait for an IDR.
+    if (run.decoder?.decodeQueueSize >= 8) {
+      run.skipped += run.decoder.decodeQueueSize;
+      this.closeDecoder(run);
+    }
+    if (!run.decoder) {
+      if (!idr || !run.sps || !run.pps) { run.skipped++; return; }
+      const decoder = new VideoDecoder({
+        error: () => {
+          if (this.run === run && run.decoder === decoder)
+            this.stop('This browser could not decode the goggles’ H.264 stream. Try current Chrome or Edge and reconnect.');
+        },
+        output: frame => {
+          try {
+            if (this.run !== run || run.decoder !== decoder) return;
+            run.frames++;
+            run.lastFrame = performance.now();
+            const { width, height, fps } = run.format;
+            const label = width + ' × ' + height + ' · ' + fps + ' fps';
+            if (this.status !== label) {
+              this.status = label;
+              this.onChange(this);
+            }
+            this.onFrame(this, frame);
+          } catch {
+            this.stop('The browser could not draw the decoded video.');
+          } finally { frame.close(); }
+        }
+      });
+      run.decoder = decoder;
+      try {
+        decoder.configure({ codec: avcCodec(run.sps), optimizeForLatency: true });
+      } catch {
+        throw new Error('The browser does not support this H.264 configuration.');
+      }
+    }
+    run.decoder.decode(new EncodedVideoChunk({
+      type: idr ? 'key' : 'delta',
+      timestamp: Math.round(run.frameIndex++ * 1e6 / run.format.fps),
+      data: idr ? keyAccessUnit(run.sps, run.pps, nals) : data
+    }));
+  }
+}

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141519">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http://127.0.0.1:47802; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>TinkerGlass Screen Cast</title>
+  <link rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="toolbar">
+    <strong>TinkerGlass <span class="brand-extra">Screen Cast</span></strong>
+    <span id="source-count">0 / 4 sources</span>
+    <div class="toolbar-actions">
+      <label class="crop-toggle" title="Center-crop all video to 4:3 without stretching">
+        <input id="crop" type="checkbox" aria-label="Crop all sources to 4:3"> 4:3
+      </label>
+      <button id="manage" type="button">Manage <span class="manage-extra">Addresses</span>…</button>
+      <div class="source-menu">
+        <button id="add-source" type="button" aria-expanded="false" aria-controls="add-menu">＋ Add Source</button>
+        <div id="add-menu" class="menu" hidden></div>
+      </div>
+    </div>
+  </header>
+  <div class="bridge-bar">
+    <span id="bridge-status" role="status">Bridge not connected</span>
+    <button id="bridge-open" type="button">Connect Bridge…</button>
+  </div>
+  <main>
+    <section id="empty">
+      <h1>No Sources</h1>
+      <p>Start the local bridge and copy its token into Connect Bridge. Allow local network access in Chrome or Edge if prompted.</p>
+      <p id="origin-note"></p>
+      <p>Enable Screen Cast on the goggles, then choose a saved address under Add Source. Choose it again to mirror that feed.</p>
+      <p id="offline-status" role="status"></p>
+    </section>
+    <section id="grid" aria-label="Live Screen Cast sources" data-count="0" hidden></section>
+  </main>
+  <dialog id="addresses" aria-labelledby="addresses-title">
+    <h2 id="addresses-title">Saved Addresses</h2>
+    <form id="address-form">
+      <label for="address">Private IPv4 address, with optional port</label>
+      <div class="field-row">
+        <input id="address" placeholder="192.168.4.1" maxlength="24" autocomplete="off" spellcheck="false" required>
+        <button type="submit">Save Address</button>
+      </div>
+    </form>
+    <p id="address-notice" class="notice" role="status"></p>
+    <ul id="saved-addresses"></ul>
+    <p class="hint">Saved in this browser. Forgetting an address does not close its open tiles. Default port: 47800.</p>
+    <div class="dialog-actions"><button id="addresses-close" type="button">Done</button></div>
+  </dialog>
+  <dialog id="bridge" aria-labelledby="bridge-title">
+    <h2 id="bridge-title">Local Bridge</h2>
+    <p class="hint">Start the bridge on this computer and paste its current token. The app keeps the token in memory only. Reconnect after a refresh or bridge restart.</p>
+    <p class="hint">Video travels from your goggles through the bridge at <code>127.0.0.1:47802</code>. It is decoded on this device, not sent to the site hosting the app.</p>
+    <form id="bridge-form">
+      <label for="token">Bridge token</label>
+      <input id="token" type="password" maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <p id="bridge-notice" class="notice" role="status"></p>
+      <div class="dialog-actions">
+        <button id="bridge-disconnect" type="button" hidden>Disconnect</button>
+        <button id="bridge-close" type="button">Close</button>
+        <button id="bridge-connect" type="submit">Connect</button>
+      </div>
+    </form>
+  </dialog>
+  <noscript>This app needs JavaScript to decode video locally.</noscript>
+</body>
+</html>

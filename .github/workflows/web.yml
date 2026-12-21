@@ -1,0 +1,69 @@
+name: Test web viewer and build bridges
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Test wire parser and web logic
+        run: node --test web/tests/*.test.mjs
+  bridge:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Test bridge on macOS
+        working-directory: bridge
+        run: go test -race ./...
+      - name: Package bridges
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/bridges
+          root="$PWD"
+          cd bridge
+          for os in darwin windows linux; do
+            for arch in amd64 arm64; do
+              bin=tinkerglass-bridge
+              label="$os"
+              case "$os" in
+                darwin) label=macos ;;
+                windows) bin+=.exe ;;
+              esac
+              dir="$(mktemp -d)"
+              GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -o "$dir/$bin" .
+              if [[ "$os" == darwin ]]; then
+                codesign --force --sign - "$dir/$bin"
+                codesign --verify --strict "$dir/$bin"
+              fi
+              dest="$root/dist/bridges/tinkerglass-bridge-$label-$arch"
+              if [[ "$os" == linux ]]; then
+                tar -czf "$dest.tar.gz" -C "$dir" "$bin"
+              else
+                (cd "$dir" && zip -q "$dest.zip" "$bin")
+              fi
+              rm -r "$dir"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tinkerglass-bridge-packages
+          path: dist/bridges/*
+          if-no-files-found: error
