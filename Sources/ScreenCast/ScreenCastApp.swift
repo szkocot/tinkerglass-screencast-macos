@@ -14,6 +14,7 @@ struct ScreenCastApp: App {
 struct CastWindow: View {
     @StateObject private var grid = CastGrid()
     @AppStorage("savedScreenCastSources") private var saved = "192.168.4.1"
+    @AppStorage("cropScreenCastToFourThree") private var cropToFourThree = false
     @State private var managing = false
 
     var body: some View {
@@ -23,6 +24,10 @@ struct CastWindow: View {
                 Label("\(tiles.count) / \(SourceGrid.limit) sources", systemImage: "rectangle.split.2x2")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
+                Toggle("4:3", isOn: $cropToFourThree)
+                    .toggleStyle(.switch).controlSize(.small).fixedSize()
+                    .help("Center-crop all video to 4:3 without stretching.")
+                    .accessibilityLabel("Crop all sources to 4:3")
                 Button("Manage Addresses…") { managing = true }
                 Menu {
                     ForEach(SavedSources(saved).entries, id: \.self) { endpoint in
@@ -52,7 +57,7 @@ struct CastWindow: View {
                     ZStack(alignment: .topLeading) {
                         ForEach(Array(tiles.enumerated()), id: \.element.id) { index, tile in
                             CastTile(feed: tile.feed, surface: tile.layer, index: index,
-                                     compact: tiles.count > 1, remove: { grid.remove(tile.id) })
+                                     compact: tiles.count > 1, cropToFourThree: cropToFourThree, remove: { grid.remove(tile.id) })
                                 .frame(width: width, height: height)
                                 .position(x: width / 2 + CGFloat(index % columns) * (width + gap),
                                           y: height / 2 + CGFloat(index / columns) * (height + gap))
@@ -131,6 +136,7 @@ struct CastTile: View {
     let surface: AVSampleBufferDisplayLayer
     let index: Int
     let compact: Bool
+    let cropToFourThree: Bool
     let remove: () -> Void
 
     var body: some View {
@@ -149,8 +155,8 @@ struct CastTile: View {
             }.padding(compact ? 8 : 12)
             ZStack {
                 Color.black
-                if feed.showVideo {
-                    DisplayView(surface: surface)
+                if let format = feed.format {
+                    DisplayView(surface: surface, format: format, cropToFourThree: cropToFourThree)
                         .accessibilityLabel("Live video for source \(index + 1)")
                 } else {
                     Image(systemName: "video")
@@ -159,11 +165,9 @@ struct CastTile: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(feed.status).font(.callout).foregroundStyle(.secondary)
-                    .lineLimit(compact ? 1 : 2).help(feed.status)
-                MetricsBar(metrics: feed.metrics)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(compact ? 8 : 12)
+            MetricsBar(status: feed.status, metrics: feed.metrics, compact: compact)
+                .padding(.horizontal, compact ? 8 : 12)
+                .padding(.vertical, 4)
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)
@@ -172,44 +176,91 @@ struct CastTile: View {
 
 struct DisplayView: NSViewRepresentable {
     let surface: AVSampleBufferDisplayLayer
-    func makeNSView(context: Context) -> LayerView {
-        let view = LayerView()
-        view.wantsLayer = true
-        view.layer = surface
-        return view
-    }
+    let format: Receiver.VideoFormat
+    let cropToFourThree: Bool
+
+    func makeNSView(context: Context) -> LayerView { LayerView(frame: .zero) }
+
     func updateNSView(_ view: LayerView, context: Context) {
-        if view.layer !== surface { view.layer = surface }
+        view.configure(surface, size: CGSize(width: format.width, height: format.height),
+                       cropToFourThree: cropToFourThree)
     }
 }
 
 final class LayerView: NSView {
-    override var isFlipped: Bool { false }
+    private let aperture = CALayer()
+    private var video: AVSampleBufferDisplayLayer?
+    private var sourceSize: CGSize = .zero
+    private var cropToFourThree = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        aperture.masksToBounds = true
+        layer?.addSublayer(aperture)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    func configure(_ surface: AVSampleBufferDisplayLayer, size: CGSize, cropToFourThree: Bool) {
+        let changedSurface = video !== surface
+        if changedSurface {
+            video?.removeFromSuperlayer()
+            aperture.addSublayer(surface)
+            video = surface
+        }
+        guard changedSurface || sourceSize != size || self.cropToFourThree != cropToFourThree else { return }
+        sourceSize = size
+        self.cropToFourThree = cropToFourThree
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let framing = VideoFraming(source: sourceSize, in: bounds.size, cropToFourThree: cropToFourThree)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        aperture.frame = framing.viewport
+        video?.frame = framing.video
+        CATransaction.commit()
+    }
 }
 
 struct MetricsBar: View {
+    let status: String
     let metrics: StreamMetrics?
+    let compact: Bool
+
     var body: some View {
-        HStack(spacing: 12) {
-            metric("Framerate", metrics.map { String(format: "%.1f fps", $0.framerate) } ?? "–",
+        HStack(spacing: compact ? 8 : 14) {
+            Text(status).foregroundStyle(.secondary)
+                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                .help(status)
+            metric("FPS", "Framerate", metrics.map { String(format: "%.1f", $0.framerate) } ?? "–",
                    help: "Frames accepted by the Mac's display renderer per second.")
-            metric("Dropped frames", metrics.map { String($0.droppedFrames) + ($0.hasBridgeStats ? "" : "*") } ?? "–",
-                   help: "Session total: goggles' reported drops plus frames skipped by the app. * Mac skips only; no goggles statistics received yet.")
-            metric("Bitrate", metrics.map { String(format: "%.2f Mb/s", $0.bitrate) } ?? "–",
+            metric("Drop", "Dropped frames", metrics.map { String($0.droppedFrames) + ($0.hasBridgeStats ? "" : "*") } ?? "–",
+                   help: "Goggles' reported drops plus frames skipped by the app. * Mac skips only; no goggles statistics received yet.")
+            metric("Rate", "Bitrate", rate(metrics?.bitrate),
                    help: "Received H.264 payload per second, excluding protocol overhead.")
-            metric("Max bitrate", metrics.map { String(format: "%.2f Mb/s", $0.maxBitrate) } ?? "–",
+            metric("Peak", "Max bitrate", rate(metrics?.maxBitrate),
                    help: "Highest measured one-second bitrate since connecting, not an encoder limit.")
         }
-        .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+        .font(.caption).lineLimit(1)
     }
 
-    private func metric(_ label: String, _ value: String, help: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).foregroundStyle(.secondary)
+    private func rate(_ value: Double?) -> String {
+        value.map { String(format: "%.2f Mb/s", $0) } ?? "–"
+    }
+
+    private func metric(_ short: String, _ label: String, _ value: String, help: String) -> some View {
+        HStack(spacing: 3) {
+            Text(short).foregroundStyle(.secondary)
             Text(value).monospacedDigit()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
         .help(help)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
     }
 }

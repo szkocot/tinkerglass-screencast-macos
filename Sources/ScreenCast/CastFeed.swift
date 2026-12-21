@@ -7,7 +7,7 @@ final class CastFeed: ObservableObject {
     @Published private(set) var status = "Connecting…"
     @Published private(set) var connected = false
     @Published private(set) var metrics: StreamMetrics?
-    @Published private(set) var showVideo = false
+    @Published private(set) var format: Receiver.VideoFormat?
     private let fanout = SampleFanout<CMSampleBuffer>()
     private var service: Receiver?
     private var session = UUID()
@@ -36,7 +36,7 @@ final class CastFeed: ObservableObject {
         guard service == nil else { return }
         let id = UUID()
         session = id
-        showVideo = false
+        format = nil
         metrics = nil
         connected = true
         status = "Connecting…"
@@ -48,9 +48,9 @@ final class CastFeed: ObservableObject {
                 switch state {
                 case .connecting: self.status = "Connecting…"
                 case .waitingForVideo: self.status = "Connected · waiting for video…"
-                case .playing(let video): self.status = "Live · \(video)"; self.showVideo = true
+                case .playing(let video): self.status = "Live · \(video.description)"; self.format = video
                 case .ended(let reason):
-                    self.status = reason; self.connected = false; self.showVideo = false; self.service = nil
+                    self.status = reason; self.connected = false; self.format = nil; self.service = nil
                 }
             }
         }, onSample: { sample in
@@ -70,7 +70,7 @@ final class CastFeed: ObservableObject {
         service?.stop()
         service = nil
         connected = false
-        showVideo = false
+        format = nil
         status = "Disconnected"
     }
 

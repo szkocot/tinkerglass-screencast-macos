@@ -53,7 +53,7 @@ final class ReceiverTests: XCTestCase {
         }
         let receiver = Receiver(endpoint: endpoint, onState: { state in
             if case .playing(let dimensions) = state {
-                XCTAssertEqual(dimensions, "64 × 64 · 25 fps"); live.fulfill()
+                XCTAssertEqual(dimensions, Receiver.VideoFormat(width: 64, height: 64, fps: 25)); live.fulfill()
             }
         }, onSample: { sample in
             fanout.offer(sample, isKey: true)

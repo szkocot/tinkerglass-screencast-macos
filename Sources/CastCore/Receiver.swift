@@ -4,7 +4,15 @@ import CoreMedia
 
 public final class Receiver {
     public enum State {
-        case connecting, waitingForVideo, playing(String), ended(String)
+        case connecting, waitingForVideo, playing(VideoFormat), ended(String)
+    }
+
+    public struct VideoFormat: Equatable {
+        public let width: Int
+        public let height: Int
+        public let fps: Int
+
+        public var description: String { "\(width) × \(height) · \(fps) fps" }
     }
 
     private let queue = DispatchQueue(label: "ScreenCast.receiver")
@@ -19,7 +27,7 @@ public final class Receiver {
     private var timer: DispatchSourceTimer?
     private var finished = false
     private var ready = false
-    private var dimensions: String?
+    private var dimensions: VideoFormat?
     private var started = DispatchTime.now()
     private var imageAt: DispatchTime?
     private var sequence: UInt32?
@@ -94,7 +102,7 @@ public final class Receiver {
                 for message in try self.wire.receive(data ?? Data()) {
                     switch message {
                     case .info(let w, let h, let fps):
-                        self.dimensions = "\(w) × \(h) · \(fps) fps"
+                        self.dimensions = VideoFormat(width: w, height: h, fps: fps)
                         self.onState(.waitingForVideo)
                     case .frame(let number, let video):
                         guard let dimensions = self.dimensions else { continue }
