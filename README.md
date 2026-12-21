@@ -34,3 +34,6 @@ This project is not affiliated with DJI or the TinkerGlass maintainers.
 
 ### Stream metrics
 The bottom bar shows the measured framerate (frames accepted by the Mac renderer), dropped frames since connect (goggles' reported drops plus app skips), H.264 payload bitrate, and the highest one-second payload bitrate this session. A `*` on the drop count means the goggles have not yet sent statistics and only Mac skips are counted. These aren't TCP loss or Wi-Fi airtime measurements; max bitrate is an observation, not an encoder setting.
+
+### Up to four goggles
+Use **Add Source** to open up to four tiles in the same window. Enter a different IP address per pair of goggles and connect each tile independently. One tile fills the window, two are side by side, and three or four use a 2×2 grid (one empty slot with three). Every tile has its own video, status and metrics. For a shared setup, put the goggles on a trusted common Wi-Fi network in **Join** mode with Screen Cast enabled; wire the Mac to the access point when possible. This viewer does not change the encoder bitrate.
