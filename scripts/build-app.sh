@@ -15,7 +15,8 @@ mkdir -p dist
 stage="$(mktemp -d "dist/.app.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 app="$stage/TinkerGlass Screen Cast.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp "$bin/ScreenCast" "$app/Contents/MacOS/ScreenCast"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
