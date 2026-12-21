@@ -1,0 +1,3 @@
+# Screen Cast monitoring
+v0.0.3 retains the original viewer and adds a bottom statistics bar. Measure frames accepted for display and received H.264 payload bytes over one-second intervals; keep session peak. Use the bridge’s STAT drops plus locally rejected samples, not inferred TCP packet loss. No encoder controls.
+v0.0.4 gives every manually configured IPv4 source its own receiver, video surface, metrics and lifecycle. One fills the window, two sit side by side, and three or four share a fixed two-by-two grid. A second window per stream was rejected because it cannot offer a shared layout. No discovery, recording or protocol change.

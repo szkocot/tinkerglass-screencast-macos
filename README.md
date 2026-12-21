@@ -31,3 +31,6 @@ TG_UPSTREAM_HELO="$(node scripts/upstream-hello.mjs)" swift test
 The pinned [upstream TinkerGlass repository](https://github.com/tinkerglass-org/tinkerglass) is a GitHub npm development dependency for protocol conformance. It is not bundled or executed on the goggles by this app. Native tests exercise the real receiver against a loopback mock sender with a generated H.264 frame; this doesn't substitute for a test on physical goggles.
 
 This project is not affiliated with DJI or the TinkerGlass maintainers.
+
+### Stream metrics
+The bottom bar shows the measured framerate (frames accepted by the Mac renderer), dropped frames since connect (goggles' reported drops plus app skips), H.264 payload bitrate, and the highest one-second payload bitrate this session. A `*` on the drop count means the goggles have not yet sent statistics and only Mac skips are counted. These aren't TCP loss or Wi-Fi airtime measurements; max bitrate is an observation, not an encoder setting.

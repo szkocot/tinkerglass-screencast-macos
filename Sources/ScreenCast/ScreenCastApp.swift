@@ -15,6 +15,7 @@ final class CastModel: ObservableObject {
     @Published var address = "192.168.4.1"
     @Published private(set) var status = "Connect your Mac to the goggles’ hotspot, then start Screen Cast on the goggles."
     @Published private(set) var connected = false
+    @Published private(set) var metrics: StreamMetrics?
     @Published private(set) var showVideo = false
     @Published private(set) var surface = AVSampleBufferDisplayLayer()
     private var service: Receiver?
@@ -34,6 +35,7 @@ final class CastModel: ObservableObject {
         let id = UUID()
         session = id
         showVideo = false
+        metrics = nil
         connected = true
         status = "Connecting…"
         service = Receiver(endpoint: endpoint, onState: { [weak self] state in
@@ -55,6 +57,11 @@ final class CastModel: ObservableObject {
             guard renderer.isReadyForMoreMediaData else { return false }
             renderer.enqueue(sample)
             return true
+        }, onMetrics: { [weak self] metrics in
+            DispatchQueue.main.async {
+                guard let self, self.session == id else { return }
+                self.metrics = metrics
+            }
         })
         service?.start()
     }
@@ -100,9 +107,10 @@ struct CastWindow: View {
                         .accessibilityHidden(true)
                 }
             }
-            Text(model.status)
-                .font(.callout).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(model.status).font(.callout).foregroundStyle(.secondary)
+                MetricsBar(metrics: model.metrics)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
         }
         .frame(minWidth: 500, minHeight: 340)
         .onDisappear { model.disconnect() }
@@ -124,4 +132,31 @@ struct DisplayView: NSViewRepresentable {
 
 final class LayerView: NSView {
     override var isFlipped: Bool { false }
+}
+
+struct MetricsBar: View {
+    let metrics: StreamMetrics?
+    var body: some View {
+        HStack(spacing: 12) {
+            metric("Framerate", metrics.map { String(format: "%.1f fps", $0.framerate) } ?? "–",
+                   help: "Frames accepted by the Mac's display renderer per second.")
+            metric("Dropped frames", metrics.map { String($0.droppedFrames) + ($0.hasBridgeStats ? "" : "*") } ?? "–",
+                   help: "Session total: goggles' reported drops plus frames skipped by the app. * Mac skips only; no goggles statistics received yet.")
+            metric("Bitrate", metrics.map { String(format: "%.2f Mb/s", $0.bitrate) } ?? "–",
+                   help: "Received H.264 payload per second, excluding protocol overhead.")
+            metric("Max bitrate", metrics.map { String(format: "%.2f Mb/s", $0.maxBitrate) } ?? "–",
+                   help: "Highest measured one-second bitrate since connecting, not an encoder limit.")
+        }
+        .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+    }
+
+    private func metric(_ label: String, _ value: String, help: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).foregroundStyle(.secondary)
+            Text(value).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(help)
+        .accessibilityElement(children: .combine)
+    }
 }

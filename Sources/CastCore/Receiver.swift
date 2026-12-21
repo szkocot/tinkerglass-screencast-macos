@@ -10,6 +10,8 @@ public final class Receiver {
     private let queue = DispatchQueue(label: "ScreenCast.receiver")
     private let connection: NWConnection
     private let onState: (State) -> Void
+    private let onMetrics: (StreamMetrics) -> Void
+    private var meter = StreamMeter(start: 0)
     private let onSample: (CMSampleBuffer) -> Bool
     private let nonce = UInt32.random(in: 1...UInt32.max)
     private lazy var wire = Wire(nonce: nonce)
@@ -22,13 +24,15 @@ public final class Receiver {
     private var imageAt: DispatchTime?
     private var sequence: UInt32?
 
-    public init(endpoint: Endpoint, onState: @escaping (State) -> Void, onSample: @escaping (CMSampleBuffer) -> Bool) {
+    public init(endpoint: Endpoint, onState: @escaping (State) -> Void, onSample: @escaping (CMSampleBuffer) -> Bool,
+                onMetrics: @escaping (StreamMetrics) -> Void = { _ in }) {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: NWEndpoint.Port(rawValue: endpoint.port)!,
                                   using: NWParameters(tls: nil, tcp: tcp))
         self.onState = onState
         self.onSample = onSample
+        self.onMetrics = onMetrics
     }
 
     public func start() {
@@ -41,6 +45,8 @@ public final class Receiver {
                 switch state {
                 case .ready where !self.ready:
                     self.ready = true
+                    self.meter = StreamMeter(start: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
+                    self.timer?.schedule(deadline: .now() + 1, repeating: 1)
                     self.send(Wire.hello(self.nonce))
                     self.read()
                 case .failed(let error): self.end(error.localizedDescription)
@@ -69,7 +75,10 @@ public final class Receiver {
                 : "No decodable video. Check that the goggles show a live image.")
             return
         }
-        if ready { send(Wire.ping(now / 1_000)) }
+        if ready {
+            if dimensions != nil { onMetrics(meter.sample(at: Double(now) / 1e9)) }
+            send(Wire.ping(now / 1_000))
+        }
     }
 
     private func send(_ bytes: Data) {
@@ -91,11 +100,16 @@ public final class Receiver {
                         guard let dimensions = self.dimensions else { continue }
                         if let previous = self.sequence, previous &+ 1 != number { self.packer.resync() }
                         self.sequence = number
-                        if let sample = self.packer.sample(video) {
-                            if !self.onSample(sample) { self.packer.resync(); continue }
+                        let sample = self.packer.sample(video)
+                        let accepted = sample.map(self.onSample) ?? false
+                        self.meter.record(bytes: video.count, accepted: accepted)
+                        if sample != nil && !accepted { self.packer.resync() }
+                        if accepted {
                             if self.imageAt == nil { self.onState(.playing(dimensions)) }
                             self.imageAt = .now()
                         }
+                    case .stats(let dropped):
+                        self.meter.bridgeDropped(dropped)
                     case .end(let reason):
                         self.end(reason.isEmpty ? "The goggles ended Screen Cast." : "Screen Cast ended: \(reason)")
                         return

@@ -24,6 +24,7 @@ public struct Wire {
     public enum Message: Equatable {
         case info(width: Int, height: Int, fps: Int)
         case frame(sequence: UInt32, data: Data)
+        case stats(dropped: UInt32)
         case end(String)
     }
     public enum Issue: LocalizedError {
@@ -89,6 +90,8 @@ public struct Wire {
                 result.append(.info(width: w, height: h, fps: fps))
             case "FRAM" where end - body > 12:
                 result.append(.frame(sequence: u32(body + 8), data: Data(pending[(body + 12)..<end])))
+            case "STAT" where end - body >= 52:
+                result.append(.stats(dropped: u32(body + 20)))
             case "DONE":
                 result.append(.end(String(decoding: pending[body..<min(end, body + 256)], as: UTF8.self)))
             default: break
