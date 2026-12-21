@@ -8,13 +8,17 @@ An unofficial viewer for the **existing** TinkerGlass Screen Cast service on DJI
 
 ## Web viewer (Chrome or Edge)
 
+![TinkerGlass web viewer showing a live Goggles 3 feed across four tiles](docs/screencast-web.jpg)
+
+*One physical Goggles 3 feed mirrored across four tiles in Chrome on macOS, with the local bridge running.*
+
 1. While online, open the [web viewer](https://szkocot.github.io/tinkerglass-screencast-viewer/) and install it from Chrome or Edge. Open it once and wait for its offline-ready indicator before disconnecting from the internet.
 2. Download the matching **bridge** archive from [GitHub Releases](https://github.com/szkocot/tinkerglass-screencast-viewer/releases/latest), extract it, and run `tinkerglass-bridge` (`tinkerglass-bridge.exe` on Windows). Keep that terminal window open. On macOS or Linux, run `./tinkerglass-bridge` from the extracted folder; on Windows PowerShell, run `.\tinkerglass-bridge.exe` from that folder. No Node.js, Go, or ffmpeg is required to run the prebuilt bridge.
 3. Switch the computer to the goggles’ hotspot (or use a trusted shared Wi-Fi network), then turn on **Screen Cast** in the goggles. Paste the pairing token printed by the bridge into the web viewer and allow local network access if the browser asks. Use **Add Source** to open the saved hotspot address (`192.168.4.1`), or save the goggles’ LAN address under **Manage Addresses…** first.
 
 The PWA runs from its local cache when the goggles’ hotspot has no internet. The browser only connects to the bridge on this computer; video doesn’t pass through GitHub or another server. The bridge binds to `127.0.0.1:47802` only and accepts user-entered private IPv4 endpoints (RFC 1918), not hostnames. A restart prints a new pairing token. Only share it with the viewer on this computer. The bridge is not notarized on macOS. If your OS blocks a downloaded binary, build from source rather than disabling system protections.
 
-**Testers wanted:** The browser and bridge were tested end to end on macOS with a simulated Screen Cast stream, including playback after taking the app’s HTTPS server offline. Physical goggles have not been tested with the web viewer yet. Windows and Linux bridge builds are available for testing, but playback on those systems has not been verified. If you try them with physical goggles, please report the OS, CPU architecture, browser version, network mode (hotspot or LAN), and number of sources in [Issues](https://github.com/szkocot/tinkerglass-screencast-viewer/issues). Don’t include pairing tokens.
+**Testers wanted:** The browser and bridge were tested end to end on macOS with a simulated Screen Cast stream, including playback after taking the app’s HTTPS server offline. Playback and 4:3 crop were also verified in the published PWA with one physical pair of DJI Goggles 3 over Wi-Fi. Windows and Linux bridge builds are available for testing, but playback on those systems has not been verified. If you try them with physical goggles, please report the OS, CPU architecture, browser version, network mode (hotspot or LAN), and number of sources in [Issues](https://github.com/szkocot/tinkerglass-screencast-viewer/issues). Don’t include pairing tokens.
 
 ### Build and test the bridge
 
