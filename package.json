@@ -1,5 +1,6 @@
 {
   "name": "tinkerglass-screencast-macos-protocol-check",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },

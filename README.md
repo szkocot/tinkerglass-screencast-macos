@@ -73,3 +73,7 @@ One tile fills the window, two are side by side, and three or four use a 2×2 gr
 
 ### Analog 4:3 view
 Switch on **4:3** in the top bar to center-crop all previews. A 1920×1080 stream is shown as its center 1440×1080, without stretch or vertical crop. Existing 4:3 or narrower streams are not cropped. This is display-only, so it leaves the connection, encoding and bitrate alone. The stream status and all four measurements share a single line under each preview.
+
+## License
+
+The original viewer and bridge code are licensed under the [MIT License](LICENSE). Upstream TinkerGlass is separately licensed under AGPL-3.0; this project does not relicense upstream code or dependencies under MIT.
