@@ -1,4 +1,6 @@
-# Issue #3: experimental direct browser connection (not a release)
+# Issue #3: experimental direct browser connection
+
+**Release update (v0.2.0):** The paired Auto Connect mode is available in this viewer release, using the separately reviewed experimental Screen Cast module proposed in [PR #6](https://github.com/tinkerglass-org/tinkerglass-mod-screencast/pull/6). The actual G3 alpha.3 test in Brave rendered 2,397 frames at 1920×1080 without a bridge; the compatible module is not an official stable Screen Cast release. Existing Screen Cast releases still need the local bridge. Plain WS is for trusted LAN only. The following sections are chronological notes from the earlier host-only stages; statements about preview-only deployment and absent hardware tests describe those earlier checkpoints, not the current release.
 
 This branch is a host-only feasibility experiment. The upstream Screen Cast 0.5.0 module does not implement this listener; **do not connect this mode to real goggles**. No device software has been installed and the production PWA has not been changed. This public review branch is not a release. The ordinary bridge path stays the default. The separate "Try Direct WS…" button accepts only an explicit numeric private IPv4 address and port and starts the one connection the user selects. It does not discover devices, persist direct addresses, or fall back automatically to the bridge. Removing a last tile closes the connection (QUIT following INFO).
 

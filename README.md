@@ -1,24 +1,39 @@
 # TinkerGlass Screen Cast Viewer
 
-An unofficial viewer for the **existing** TinkerGlass Screen Cast service on DJI Goggles 3. Use the native Apple Silicon app, or install the web viewer as a PWA and run a small local bridge on macOS, Windows, or Linux. Both play H.264 liveview over Wi-Fi without changing the goggles.
+An unofficial viewer for the **existing** TinkerGlass Screen Cast service on DJI Goggles 3. Use the native Apple Silicon app, or install the web viewer as a PWA and run a small local bridge on macOS, Windows, or Linux. The native app and local bridge play H.264 liveview over Wi-Fi with existing Screen Cast releases. The web viewer also has an experimental opt-in direct WebSocket path for a compatible, separately installed Screen Cast mod.
 
 ![TinkerGlass Screen Cast for macOS showing one live DJI Goggles 3 feed mirrored across four tiles](docs/screencast.jpg)
 
 *The screenshot shows one feed mirrored in the 2×2 layout.*
 
-## Web viewer (Chrome or Edge)
+## Web viewer (Chrome, Brave or Edge)
 
 ![TinkerGlass web viewer showing a live Goggles 3 feed across four tiles](docs/screencast-web.jpg)
 
 *One physical Goggles 3 feed mirrored across four tiles in Chrome on macOS, with the local bridge running.*
 
+### Existing Screen Cast releases (local bridge)
+
 1. While online, open the [web viewer](https://szkocot.github.io/tinkerglass-screencast-viewer/) and install it from Chrome or Edge. Open it once and wait for its offline-ready indicator before disconnecting from the internet.
 2. Download the matching **bridge** archive from [GitHub Releases](https://github.com/szkocot/tinkerglass-screencast-viewer/releases/latest), extract it, and run `tinkerglass-bridge` (`tinkerglass-bridge.exe` on Windows). Keep that terminal window open. On macOS or Linux, run `./tinkerglass-bridge` from the extracted folder; on Windows PowerShell, run `.\tinkerglass-bridge.exe` from that folder. No Node.js, Go, or ffmpeg is required to run the prebuilt bridge.
 3. Switch the computer to the goggles’ hotspot (or use a trusted shared Wi-Fi network), then turn on **Screen Cast** in the goggles. Paste the pairing token printed by the bridge into the web viewer and allow local network access if the browser asks. Use **Add Source** to open the saved hotspot address (`192.168.4.1`), or save the goggles’ LAN address under **Manage Addresses…** first.
 
-The PWA runs from its local cache when the goggles’ hotspot has no internet. The browser only connects to the bridge on this computer; video doesn’t pass through GitHub or another server. The bridge binds to `127.0.0.1:47802` only and accepts user-entered private IPv4 endpoints (RFC 1918), not hostnames. A restart prints a new pairing token. Only share it with the viewer on this computer. The bridge is not notarized on macOS. If your OS blocks a downloaded binary, build from source rather than disabling system protections.
+The PWA runs from its local cache when the goggles’ hotspot has no internet. In bridge mode the browser only connects to the bridge on this computer; video doesn’t pass through GitHub or another server. The bridge binds to `127.0.0.1:47802` only and accepts user-entered private IPv4 endpoints (RFC 1918), not hostnames. A restart prints a new pairing token. Only share it with the viewer on this computer. The bridge is not notarized on macOS. If your OS blocks a downloaded binary, build from source rather than disabling system protections.
 
 **Testers wanted:** The browser and bridge were tested end to end on macOS with a simulated Screen Cast stream, including playback after taking the app’s HTTPS server offline. Playback and 4:3 crop were also verified in the published PWA with one physical pair of DJI Goggles 3 over Wi-Fi. Windows and Linux bridge builds are available for testing, but playback on those systems has not been verified. If you try them with physical goggles, please report the OS, CPU architecture, browser version, network mode (hotspot or LAN), and number of sources in [Issues](https://github.com/szkocot/tinkerglass-screencast-viewer/issues). Don’t include pairing tokens.
+
+### Experimental direct WebSocket (no bridge)
+
+Version 0.2.0 adds **Auto Connect…** for the paired WebSocket transport proposed in [Screen Cast PR #6](https://github.com/tinkerglass-org/tinkerglass-mod-screencast/pull/6) ([issue #3](https://github.com/tinkerglass-org/tinkerglass-mod-screencast/issues/3)). This is not a capability of the official Screen Cast 0.5.0 release; keep using Connect Bridge with existing releases. The compatible experimental mod must be installed and reviewed independently.
+
+1. With the compatible mod running, switch **Network** on in the goggles, wait for the private IPv4 address, and ensure the computer is on the same trusted Wi-Fi.
+2. In the trusted Screen Cast panel, stop any previous cast and select **Start browser pairing**. Use the exact viewer origin `https://szkocot.github.io`. Copy the fresh one-time code (64 hexadecimal characters).
+3. Open **Auto Connect…** in the [viewer](https://szkocot.github.io/tinkerglass-screencast-viewer/), enter the goggles' private IPv4 address (or an already known, explicitly allowed .local hostname), and the code. Allow local network access if prompted. The viewer tries one endpoint on port 47803 and never scans or silently falls back to the local bridge.
+4. Pair within the displayed time. Reconnecting after a failed or finished session requires a fresh grant; stop the previous Screen Cast before rearming. Mirroring an already-connected source does not require another code. Stop the Screen Cast after use.
+
+Plain WebSocket does **not** encrypt the token or video or authenticate a hostile LAN peer. Use only a trusted, isolated LAN, never public Wi-Fi or public exposure. The viewer does not intentionally persist or log pairing codes. `Try Direct WS…` and the unpaired simulator checkbox are for synthetic test fixtures only (see [websocket-video-simulator](https://github.com/szkocot/websocket-video-simulator)); do not use them with the paired device.
+
+The paired viewer was physically verified using one DJI Goggles 3 on FW 01.00.1600, TinkerGlass core 0.5.0-dev-dd240129 and the experimental Screen Cast 0.5.1-alpha.3: Brave on macOS rendered 2,397 frames at 1920×1080 with zero local bridge connections. This is a limited single-device test, not a sustained bitrate/fps guarantee, a four-goggle benchmark, or upstream approval of the experimental module. The legacy bridge was separately regression-tested. See the [experiment notes](docs/issue3-direct-spike.md).
 
 ### Build and test the bridge
 
