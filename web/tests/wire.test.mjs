@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { endpoint, Wire, annexB, avcCodec, cropRegion } from '../wire.mjs';
+import { bridgeAddress, endpoint, Wire, annexB, avcCodec, cropRegion } from '../wire.mjs';
 
 const record = (tag, ...words) => {
   const b = Buffer.alloc(8 + words.length * 4);
@@ -16,6 +16,15 @@ test('allows only private numeric IPv4 addresses and canonicalizes mirrors', () 
   assert.equal(endpoint(' 192.168.4.1:47800 '), '192.168.4.1');
   assert.equal(endpoint('172.16.0.1:47900'), '172.16.0.1:47900');
   assert.equal(endpoint('172.31.0.1'), '172.31.0.1');
+});
+
+test('the bridge path also takes 127.0.0.1, and no other loopback', () => {
+  assert.equal(bridgeAddress('127.0.0.1'), '127.0.0.1');
+  assert.equal(bridgeAddress(' 127.0.0.1:47800 '), '127.0.0.1');
+  assert.equal(bridgeAddress('127.0.0.1:5000'), '127.0.0.1:5000');
+  assert.equal(bridgeAddress('192.168.4.1:47900'), '192.168.4.1:47900');
+  for (const address of ['127.0.0.2','127.0.0.1:0','127.0.0.1:65536','127.0.0.1:','127.1','localhost','0.0.0.0','8.8.8.8','[::1]'])
+    assert.equal(bridgeAddress(address), null, address);
 });
 
 test('parses split frames, preamble, multiplexed records, and uint32 fields', () => {

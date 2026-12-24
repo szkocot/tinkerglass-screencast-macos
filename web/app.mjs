@@ -1,5 +1,5 @@
 import { Feed, checkBridge } from './feed.mjs';
-import { cropRegion, endpoint, directAddress, autoHost } from './wire.mjs';
+import { cropRegion, bridgeAddress, directAddress, autoHost } from './wire.mjs';
 
 const $ = id => document.getElementById(id);
 const storage = {
@@ -14,7 +14,7 @@ const storage = {
 };
 const stored = storage.read('addresses', ['192.168.4.1']);
 const saved = new Set((Array.isArray(stored) ? stored : ['192.168.4.1'])
-  .filter(x => typeof x === 'string').map(endpoint).filter(Boolean));
+  .filter(x => typeof x === 'string').map(bridgeAddress).filter(Boolean));
 const feeds = new Map(), tiles = [];
 let bridgeToken = '', checking = null;
 let crop = storage.read('crop', false) === true;
@@ -233,9 +233,9 @@ $('manage').addEventListener('click', manage);
 $('addresses-close').addEventListener('click', () => $('addresses').close());
 $('address-form').addEventListener('submit', event => {
   event.preventDefault();
-  const address = endpoint($('address').value);
+  const address = bridgeAddress($('address').value);
   if (!address) {
-    $('address-notice').textContent = 'Enter a private IPv4 address (10.x.x.x, 172.16–31.x.x or 192.168.x.x) and optional port.';
+    $('address-notice').textContent = 'Enter a private IPv4 address (10.x.x.x, 172.16–31.x.x or 192.168.x.x), or 127.0.0.1 for adb forward, and optional port.';
     return;
   }
   if (saved.has(address)) {

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -33,6 +34,8 @@ type bridge struct {
 	token, devOrigin string
 	dial             dialFunc
 	streams          chan struct{}
+	// The one loopback address that may be dialed, "" for none: other local services must stay out of reach.
+	adbForward string
 }
 
 func newBridge(token, devOrigin string, dial dialFunc) *bridge {
@@ -42,10 +45,10 @@ func newBridge(token, devOrigin string, dial dialFunc) *bridge {
 	return &bridge{token: token, devOrigin: devOrigin, dial: dial, streams: make(chan struct{}, 4)}
 }
 
-func destination(raw string) string {
+func (b *bridge) destination(raw string) string {
 	host, port, hasPort := strings.Cut(raw, ":")
 	ip, err := netip.ParseAddr(host)
-	if err != nil || !ip.Is4() || !ip.IsPrivate() {
+	if err != nil || !ip.Is4() || (!ip.IsPrivate() && !ip.IsLoopback()) {
 		return ""
 	}
 	if !hasPort {
@@ -54,7 +57,11 @@ func destination(raw string) string {
 	if !validPort(port) {
 		return ""
 	}
-	return net.JoinHostPort(ip.String(), port)
+	addr := net.JoinHostPort(ip.String(), port)
+	if ip.IsLoopback() && addr != b.adbForward {
+		return ""
+	}
+	return addr
 }
 
 func validPort(port string) bool {
@@ -141,7 +148,7 @@ func (b *bridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Specify one private IPv4 address", http.StatusBadRequest)
 		return
 	}
-	addr := destination(target.Get("address"))
+	addr := b.destination(target.Get("address"))
 	if addr == "" {
 		http.Error(w, "Specify one private IPv4 address", http.StatusBadRequest)
 		return
@@ -246,7 +253,11 @@ func (b *bridge) stream(w http.ResponseWriter, r *http.Request, addr string) {
 
 func main() {
 	devOrigin := flag.String("dev-origin", "", "also allow this exact loopback origin (e.g. http://localhost:5173)")
+	adbForward := flag.Uint("adb-forward", 0, "also allow 127.0.0.1 at exactly this port, the local end of adb forward (e.g. 47800)")
 	flag.Parse()
+	if *adbForward > 65535 {
+		log.Fatal("-adb-forward must be a port from 1 to 65535")
+	}
 	if *devOrigin != "" && !validDevOrigin(*devOrigin) {
 		log.Fatal("-dev-origin must be an exact http(s) loopback origin")
 	}
@@ -261,7 +272,12 @@ func main() {
 	}
 	log.Printf("TinkerGlass bridge listening at http://%s", listen)
 	log.Printf("Copy this token into the TinkerGlass web viewer: %s", token)
-	s := &http.Server{Handler: newBridge(token, *devOrigin, nil), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
+	b := newBridge(token, *devOrigin, nil)
+	if *adbForward != 0 {
+		b.adbForward = fmt.Sprintf("127.0.0.1:%d", *adbForward)
+		log.Printf("Also allowing %s, for adb forward", b.adbForward)
+	}
+	s := &http.Server{Handler: b, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
 		WriteTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8 << 10}
 	if err := s.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
