@@ -36,7 +36,7 @@
   <main>
     <section id="empty">
       <h1>No Sources</h1>
-      <p>Start the local bridge and copy its token into Connect Bridge. Allow local network access in Chrome or Edge if prompted.</p>
+      <p>For an experimental compatible Screen Cast, start browser pairing in the trusted goggles panel, then use Auto Connect. For existing releases, start the local bridge and use Connect Bridge. Allow local network access if prompted.</p>
       <p id="origin-note"></p>
       <p>Enable Screen Cast on the goggles, then choose a saved address under Add Source. Choose it again to mirror that feed.</p>
       <p id="offline-status" role="status"></p>
@@ -59,10 +59,13 @@
   </dialog>
   <dialog id="auto-dialog" aria-labelledby="auto-title">
     <h2 id="auto-title">Auto Connect (experimental)</h2>
-    <p class="hint">Host test only. Enter one known simulator address. This checks only its experimental WebSocket endpoint, without scanning or using bridge credentials. No automatic downgrade.</p>
+    <p class="hint">Experimental: enter the exact private IP or known hostname and a fresh one-time code from the trusted Screen Cast panel. This checks one WebSocket endpoint, without scanning, without bridge credentials and without automatic fallback. Plain WS is not encrypted; use only a trusted LAN.</p>
     <form id="auto-form">
       <label for="auto-address">Private IPv4 or named .local host (no port)</label>
       <input id="auto-address" maxlength="69" autocomplete="off" spellcheck="false" required>
+      <label for="pair-code">One-time pairing code (64 hex characters; leave blank to mirror an already-connected source)</label>
+      <input id="pair-code" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label><input id="auto-simulator" type="checkbox"> Unpaired synthetic simulator only</label>
       <p class="notice" role="status" id="auto-notice"></p>
       <div class="dialog-actions"><button type="button" id="auto-close">Close</button><button type="submit" id="auto-connect">Connect</button></div>
     </form>

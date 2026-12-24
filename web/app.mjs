@@ -104,7 +104,7 @@ function removeTile(tile) {
   updateGrid();
 }
 
-function addSource(address, mode = 'bridge') {
+function addSource(address, mode = 'bridge', pairingCode = null) {
   if (tiles.length >= 4) return;
   const direct = mode !== 'bridge';
   const key = mode + ':' + address;
@@ -121,8 +121,8 @@ function addSource(address, mode = 'bridge') {
   head.className = 'tile-head';
   const label = document.createElement('small');
   const ip = document.createElement('span');
-  ip.className = 'address'; ip.textContent = ip.title = mode === 'auto' ? address + ' (Auto)' : direct ? address + ' (WS)' : address;
-  const reconnect = button('Reconnect', () => mode === 'auto' ? feed.connectAuto() : direct ? feed.connectDirect() : feed.connect(bridgeToken), 'reconnect');
+  ip.className = 'address'; ip.textContent = ip.title = mode === 'paired' ? address + ' (WS)' : mode === 'auto' ? address + ' (Simulator)' : direct ? address + ' (WS test)' : address;
+  const reconnect = button('Reconnect', () => mode === 'paired' ? openAutoDialog(feed) : mode === 'auto' ? feed.connectAuto() : direct ? feed.connectDirect() : feed.connect(bridgeToken), 'reconnect');
   const remove = button('×', () => removeTile(tile), 'remove');
   remove.title = 'Remove tile';
   head.append(label, ip, reconnect, remove);
@@ -150,7 +150,8 @@ function addSource(address, mode = 'bridge') {
   if (feed.picture) paint(tile, feed.picture);
   updateTile(tile);
   updateGrid();
-  if (start && mode === 'auto') feed.connectAuto();
+  if (mode === 'paired' && !feed.run) feed.connectPairedAuto(pairingCode);
+  else if (start && mode === 'auto') feed.connectAuto();
   else if (start && direct) feed.connectDirect();
   else if (start && bridgeToken) feed.connect(bridgeToken);
 }
@@ -316,20 +317,45 @@ $('direct-form').addEventListener('submit', event => {
   addSource(address, 'direct');
 });
 
-$('auto-open').addEventListener('click', () => {
-  if (tiles.length >= 4) return;
-  $('auto-address').value = '';
+let pairTarget = null;
+function openAutoDialog(feed = null) {
+  if (!feed && tiles.length >= 4) return;
+  pairTarget = feed;
+  $('auto-address').value = feed?.address ?? '';
+  $('auto-address').readOnly = !!feed;
+  $('auto-simulator').checked = false;
+  $('auto-simulator').disabled = !!feed;
+  $('pair-code').value = '';
+  $('pair-code').disabled = false;
+  $('pair-code').required = !!feed;
   $('auto-notice').textContent = '';
   $('auto-dialog').showModal();
-  $('auto-address').focus();
-});
+  (feed ? $('pair-code') : $('auto-address')).focus();
+}
+$('auto-open').addEventListener('click', () => openAutoDialog());
 $('auto-close').addEventListener('click', () => $('auto-dialog').close());
+$('auto-dialog').addEventListener('close', () => { $('pair-code').value = ''; pairTarget = null; });
+$('auto-simulator').addEventListener('change', () => {
+  const synthetic = $('auto-simulator').checked;
+  $('pair-code').value = '';
+  $('pair-code').disabled = synthetic;
+  $('pair-code').required = !!pairTarget && !synthetic;
+});
 $('auto-form').addEventListener('submit', event => {
   event.preventDefault();
   const host = autoHost($('auto-address').value);
   if (!host) { $('auto-notice').textContent = 'Enter a private IPv4 or explicit .local hostname without a port.'; return; }
+  const synthetic = !pairTarget && $('auto-simulator').checked;
+  const code = synthetic ? null : $('pair-code').value;
+  const activeMirror = !synthetic && !pairTarget && !!feeds.get('paired:' + host)?.run;
+  if (!synthetic && !activeMirror && !/^[0-9a-f]{64}$/i.test(code)) {
+    $('auto-notice').textContent = 'Enter a fresh 64-character hexadecimal pairing code.'; return;
+  }
+  const target = pairTarget;
+  $('pair-code').value = '';
   $('auto-dialog').close();
-  addSource(host, 'auto');
+  if (target && feeds.get(target.key) === target && target.address === host) target.connectPairedAuto(code);
+  else if (!target) addSource(host, synthetic ? 'auto' : 'paired', code);
 });
 
 if ('serviceWorker' in navigator) {
@@ -343,6 +369,8 @@ if ('serviceWorker' in navigator) {
 window.addEventListener('pagehide', () => {
   checking?.abort();
   $('token').value = '';
+  $('pair-code').value = '';
+  if ($('auto-dialog').open) $('auto-dialog').close();
   if ($('bridge').open) $('bridge').close();
   bridgeToken = '';
   bridgeState('Bridge not connected');

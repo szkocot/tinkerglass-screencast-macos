@@ -90,3 +90,40 @@ test('Auto does not suggest fallback when browser permission cannot be establish
   assert.doesNotMatch(feed.status,/Bridge manually/i);
   assert.equal(fetch.mock.callCount(),0);
 });
+
+const samplePair='0123456789abcdef'.repeat(4);
+const asMessage=buf=>({data:buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.byteLength)});
+test('Paired Auto sends one binary PAIR then waits for exact PAOK before HELO',async t=>{
+  const {sockets,feed,fetch}=harness(t,{value:'granted'});
+  feed.connectPairedAuto(samplePair);await turn();
+  const ws=sockets[0];ws.readyState=1;ws.onopen();
+  assert.equal(ws.sent.length,1);
+  assert.equal(ws.sent[0].toString('ascii',4,8),'PAIR');
+  assert.equal(ws.sent[0].readUInt32BE(0),36);
+  assert.deepEqual(ws.sent[0].subarray(8),Buffer.from(samplePair,'hex'));
+  assert.equal(feed.run.pairToken,null);
+  ws.onmessage(asMessage(Buffer.from('0000000450414f4b','hex')));
+  assert.equal(ws.sent.length,2);
+  assert.equal(ws.sent[1].toString('ascii',4,8),'HELO');
+  assert.equal(fetch.mock.callCount(),0);
+});
+test('Paired Auto rejects wrong protocol and malformed PAOK without HELO or bridge fallback',async t=>{
+  const {sockets,feed,fetch}=harness(t,{value:'granted'});
+  feed.connectPairedAuto(samplePair);await turn();
+  const wrong=sockets[0];wrong.protocol='wrong';wrong.readyState=1;wrong.onopen();
+  assert.equal(wrong.sent.length,0);assert.equal(feed.run,null);
+  feed.connectPairedAuto(samplePair);await turn();
+  const ws=sockets[1];ws.readyState=1;ws.onopen();
+  ws.onmessage(asMessage(Buffer.from('0000000550414f4b00','hex')));
+  assert.equal(ws.sent.length,1);assert.equal(feed.run,null);
+  assert.equal(fetch.mock.callCount(),0);
+});
+test('Paired Auto validates exact 64 hex code, clears it on denial/cancel and never dials invalid targets',async t=>{
+  const {sockets,feed,fetch}=harness(t,{value:'denied'});
+  feed.connectPairedAuto('short');assert.match(feed.status,/64.*hex/i);
+  feed.connectPairedAuto(samplePair);const buffer=feed.run.pairToken;await turn();
+  assert.equal(sockets.length,0);assert.equal(feed.run,null);assert.ok(buffer.every(b=>b===0));
+  assert.equal(fetch.mock.callCount(),0);
+  feed.address='example.com';feed.connectPairedAuto(samplePair);await turn();
+  assert.equal(sockets.length,0);assert.equal(feed.run,null);
+});

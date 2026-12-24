@@ -23,6 +23,14 @@ const command = (tag, ...words) => {
   words.forEach((v, i) => view.setUint32(8 + i * 4, v));
   return bytes;
 };
+const clearPairToken = run => { run.pairToken?.fill(0); run.pairToken = null; };
+const pairingRecord = token => {
+  const bytes = new Uint8Array(40);
+  new DataView(bytes.buffer).setUint32(0, 36);
+  bytes.set([0x50, 0x41, 0x49, 0x52], 4); // PAIR
+  bytes.set(token, 8);
+  return bytes;
+};
 const BRIDGE = 'http://127.0.0.1:47802';
 const NETWORK_HELP = 'Cannot reach the local bridge. Start it, confirm this app’s origin is allowed, and allow local network access in Chrome or Edge.';
 const ERRORS = {
@@ -88,6 +96,7 @@ export class Feed {
     this.run = null;
     if (current) {
       current.controller.abort();
+      clearPairToken(current);
       current.closeSocket?.();
       clearInterval(current.timer);
       this.closeDecoder(current);
@@ -138,12 +147,25 @@ export class Feed {
     this.openDirect(run, address);
   }
 
-  connectAuto() {
+  connectAuto() { this.beginAuto(null); }
+
+  connectPairedAuto(code) {
+    if (typeof code !== 'string' || !/^[0-9a-f]{64}$/i.test(code)) {
+      this.stop('Enter a fresh 64-character hexadecimal pairing code from the trusted Screen Cast panel.');
+      return;
+    }
+    const token = Uint8Array.from(code.match(/../g), hex => parseInt(hex, 16));
+    this.beginAuto(token);
+  }
+
+  beginAuto(token) {
     const host = autoHost(this.address);
-    if (!host) { this.stop('Enter one private IPv4 or an explicit .local hostname, without a port.'); return; }
+    if (!host) { token?.fill(0); this.stop('Enter one private IPv4 or an explicit .local hostname, without a port.'); return; }
     const run = this.begin();
-    if (!run) return;
+    if (!run) { token?.fill(0); return; }
     run.auto = true;
+    run.pairedMode = token !== null;
+    run.pairToken = token;
     this.status = 'Checking local network permission…';
     this.onChange(this);
     void this.checkAuto(run, host);
@@ -166,6 +188,7 @@ export class Feed {
     const permission = await localNetworkPermission();
     if (this.run !== run) return;
     if (permission === 'denied') this.stop(permissionDenied);
+    else if (run.pairedMode) this.stop('Could not establish the paired direct connection. Confirm the trusted address, local network access and a fresh pairing code. No automatic fallback.');
     else if (run.upgraded) this.stop('Direct transport opened but negotiation or streaming failed. No automatic fallback.');
     else if (permission === 'granted') this.stop('Could not verify a direct WebSocket endpoint (unavailable, unsupported or refused). Use Bridge manually only for a trusted private IP.');
     else this.stop('Could not verify direct WebSocket access or local-network permission. Check browser permission and the named host. No automatic fallback.');
@@ -194,7 +217,14 @@ export class Feed {
       this.onChange(this);
       try {
         if (ws.protocol !== 'tg-screencast.v5') throw Error('Unsupported WebSocket subprotocol.');
-        ws.send(command('HELO', 5, nonce, 1, 0, 0));
+        if (run.pairedMode) {
+          if (!run.pairToken) throw Error('A fresh pairing code is required.');
+          const bytes = pairingRecord(run.pairToken);
+          run.waitingForPair = true;
+          this.status = 'Waiting for one-time pairing confirmation…';
+          this.onChange(this);
+          try { ws.send(bytes); } finally { bytes.fill(0); clearPairToken(run); }
+        } else ws.send(command('HELO', 5, nonce, 1, 0, 0));
       } catch (e) { this.stop(e.message); }
     };
     ws.onmessage = event => {
@@ -206,6 +236,16 @@ export class Feed {
         if (bytes.length < 8 || bytes.length > 8_388_612 ||
             new DataView(bytes.buffer).getUint32(0) !== bytes.length - 4)
           throw new Error('Invalid direct Screen Cast WebSocket message.');
+        if (run.pairedMode && !run.pairConfirmed) {
+          if (!run.waitingForPair || bytes.length !== 8 || new DataView(bytes.buffer).getUint32(4) !== 0x50414f4b)
+            throw Error('Pairing rejected: expected PAOK. Start a fresh pairing on the trusted goggles.');
+          run.waitingForPair = false;
+          run.pairConfirmed = true;
+          this.status = 'Waiting for Screen Cast v5…';
+          this.onChange(this);
+          ws.send(command('HELO', 5, nonce, 1, 0, 0));
+          return;
+        }
         if (run.auto && !run.format && (bytes.length !== 32 || new DataView(bytes.buffer).getUint32(4) !== 0x494e464f))
           throw new Error('Direct endpoint did not send Screen Cast INFO. No automatic fallback.');
         this.consume(run, wire, bytes);
@@ -215,7 +255,7 @@ export class Feed {
     ws.onclose = () => {
       if (this.run !== run) return;
       if (run.auto && !run.upgraded) void this.autoUnavailable(run);
-      else if (!run.failing) this.stop('Direct Screen Cast closed.');
+      else if (!run.failing) this.stop(run.pairedMode && !run.pairConfirmed ? 'Pairing closed or rejected. Start a fresh pairing on the trusted goggles.' : 'Direct Screen Cast closed.');
     };
   }
 
