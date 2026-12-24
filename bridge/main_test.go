@@ -15,15 +15,43 @@ import (
 )
 
 func TestDestination(t *testing.T) {
+	b := newBridge("test-token", "", nil)
 	for in, want := range map[string]string{
 		"10.0.0.1": "10.0.0.1:47800", "172.16.0.1:1": "172.16.0.1:1", "172.31.0.1": "172.31.0.1:47800",
 		"192.168.4.1:65535": "192.168.4.1:65535", "169.254.0.1": "", "169.254.169.254": "",
-		"127.0.0.1": "", "localhost": "", "172.15.0.1": "", "172.32.0.1": "", "::1": "", "1.1.1.1": "", "100.64.0.1": "",
+		"127.0.0.1": "", "127.0.0.1:47800": "", "127.0.0.1:22": "", "localhost": "", "172.15.0.1": "", "172.32.0.1": "", "::1": "", "1.1.1.1": "", "100.64.0.1": "",
 		"192.168.4.1:": "", "192.168.4.1:0": "", "192.168.4.1:65536": "", "192.168.4.1:-1": "",
 		"192.168.4.1:+1": "", "192.168.004.1": "", "192.168.4.1/path": "", "192.168.4.1@8.8.8.8": "",
 	} {
-		if got := destination(in); got != want {
+		if got := b.destination(in); got != want {
 			t.Errorf("%s: got %q want %q", in, got, want)
+		}
+	}
+}
+
+func TestAdbForward(t *testing.T) {
+	b := newBridge("test-token", "", func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("unexpected dial")
+		return nil, nil
+	})
+	b.adbForward = "127.0.0.1:5000"
+	for in, want := range map[string]string{
+		"127.0.0.1:5000": "127.0.0.1:5000", "192.168.4.1": "192.168.4.1:47800",
+		"127.0.0.1": "", "127.0.0.1:47800": "", "127.0.0.1:47802": "", "127.0.0.1:22": "", "127.0.0.2:5000": "", "localhost:5000": "", "8.8.8.8:5000": "",
+	} {
+		if got := b.destination(in); got != want {
+			t.Errorf("%s: got %q want %q", in, got, want)
+		}
+	}
+	// The token and origin checks come before the forward is dialed.
+	for _, c := range []struct {
+		origin, auth string
+		want         int
+	}{{siteOrigin, "Bearer wrong", 401}, {"https://evil.example", "Bearer test-token", 403}} {
+		w := httptest.NewRecorder()
+		b.ServeHTTP(w, request("GET", "/v1/stream?address=127.0.0.1:5000", listen, c.origin, c.auth))
+		if w.Code != c.want {
+			t.Errorf("%s %s: got %d want %d", c.origin, c.auth, w.Code, c.want)
 		}
 	}
 }
@@ -58,6 +86,7 @@ func TestGate(t *testing.T) {
 		{"query token", "GET", "/v1/health?token=test-token", listen, siteOrigin, "", 401},
 		{"method", "POST", "/v1/health", listen, siteOrigin, "Bearer test-token", 405},
 		{"SSRF", "GET", "/v1/stream?address=8.8.8.8", listen, siteOrigin, "Bearer test-token", 400},
+		{"loopback by default", "GET", "/v1/stream?address=127.0.0.1:47800", listen, siteOrigin, "Bearer test-token", 400},
 		{"duplicate target", "GET", "/v1/stream?address=10.0.0.1&address=10.0.0.2", listen, siteOrigin, "Bearer test-token", 400},
 	} {
 		t.Run(c.name, func(t *testing.T) {

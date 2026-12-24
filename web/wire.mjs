@@ -11,6 +11,16 @@ export function endpoint(value) {
   return octets.join('.') + (port === DEFAULT_PORT ? '' : ':' + port);
 }
 
+// What the local bridge may be asked for: also 127.0.0.1, where `adb forward` puts goggles without
+// Wi-Fi for mods (Goggles N3). The bridge refuses it unless started with -adb-forward for that port.
+export function bridgeAddress(value) {
+  const match = /^127\.0\.0\.1(:[0-9]{1,5})?$/.exec(value.trim());
+  if (!match) return endpoint(value);
+  const port = match[1] === undefined ? DEFAULT_PORT : Number(match[1].slice(1));
+  if (port < 1 || port > 65535) return null;
+  return '127.0.0.1' + (port === DEFAULT_PORT ? '' : ':' + port);
+}
+
 // Experimental direct endpoint: keep the original TCP default untouched and require an
 // explicitly entered port rather than assuming a deployed WebSocket listener exists.
 export function directAddress(value) {

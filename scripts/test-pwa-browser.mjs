@@ -1,6 +1,6 @@
 // Real-browser smoke test. Requires Node 24+, Go (or BRIDGE_BIN), Chrome, ffmpeg and OpenSSL.
 // Uses a disposable browser profile and certificate, an HTTPS origin that goes offline, and a
-// mock Screen Cast device on this host's private IPv4. Never contacts real goggles or Pages.
+// mock Screen Cast device on this host's private IPv4, or on GOGGLES_IP (127.0.0.1: as through adb forward). Never contacts real goggles or Pages.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -50,7 +50,7 @@ function chromePipe(p) {
 let inspect;
 try {
   const ips=Object.values(networkInterfaces()).flat().filter(i=>!i.internal&&i.family==='IPv4'&& /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(i.address));
-  assert.ok(ips.length,'A private IPv4 address is required on a local interface'); const ip=ips[0].address;
+  const ip=process.env.GOGGLES_IP||ips[0]?.address; assert.ok(ip,'A private IPv4 address is required on a local interface');
   const frame=execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=lime:s=320x180:r=10,drawbox=x=0:y=0:w=34:h=180:c=red:t=fill,drawbox=x=286:y=0:w=34:h=180:c=blue:t=fill','-frames:v','1','-c:v','libx264','-preset','ultrafast','-tune','zerolatency','-f','h264','pipe:1']);
   let connects=0,active=0,quits=0;
   const goggles=netServer(sock=>{
@@ -83,7 +83,7 @@ try {
   const siteOrigin='https://127.0.0.1:'+await bind(site,'127.0.0.1'),url=siteOrigin+prefix;
   let bridgeBin=process.env.BRIDGE_BIN;
   if(!bridgeBin){bridgeBin=join(tmp,'bridge');execFileSync(process.env.GO_BIN||'go',['build','-o',bridgeBin,'.'],{cwd:join(root,'bridge')});}
-  const bridge=launch(bridgeBin,['-dev-origin',siteOrigin],{stdio:['ignore','pipe','pipe']});
+  const bridge=launch(bridgeBin,['-dev-origin',siteOrigin,...(ip==='127.0.0.1'?['-adb-forward',address.split(':')[1]]:[])],{stdio:['ignore','pipe','pipe']});
   let startup='';for(const stream of [bridge.stdout,bridge.stderr])stream.on('data',c=>startup+=c);
   const token=await until(()=>{if(bridge.exitCode!==null)throw Error('Bridge exited (is port 47802 already in use?)');return /web viewer:\s*([\w-]+)/.exec(startup)?.[1];},'bridge startup');
   const browser=launch(chrome,['--headless=new','--remote-debugging-pipe','--no-first-run','--no-default-browser-check','--disable-background-networking','--user-data-dir='+join(tmp,'profile'),'--ignore-certificate-errors-spki-list='+spki,'about:blank'],{stdio:['ignore','ignore','pipe','pipe','pipe']});

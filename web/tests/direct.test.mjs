@@ -6,7 +6,7 @@ import { directAddress } from '../wire.mjs';
 test('direct address requires a private IPv4 and explicit port, with no arbitrary URL',()=>{
   assert.equal(directAddress('192.168.10.15:47999'),'192.168.10.15:47999');
   assert.equal(directAddress('192.168.10.15:47800'),'192.168.10.15:47800');
-  for(const s of ['192.168.10.15','192.168.10.15:0','8.8.8.8:12','127.0.0.1:12','192.168.1.1:3/foo','user@192.168.10.15:12','http://192.168.10.15:12'])
+  for(const s of ['192.168.10.15','192.168.10.15:0','8.8.8.8:12','127.0.0.1:12','127.0.0.1:47800','127.0.0.1','localhost:47800','192.168.1.1:3/foo','user@192.168.10.15:12','http://192.168.10.15:12'])
     assert.equal(directAddress(s),null,s);
 });
 test('direct feed sends v5 HELO once, consumes v5 binary records and QUITs on stop', t=>{
