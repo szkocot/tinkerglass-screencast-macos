@@ -1,5 +1,28 @@
-import { Wire, annexB, avcCodec } from './wire.mjs';
+import { Wire, annexB, avcCodec, directAddress, autoHost, AUTO_WS_PORT } from './wire.mjs';
 
+const DIRECT_HELP = 'Direct WebSocket unavailable. Check the address, the experimental listener, and browser local network permission.';
+const permissionDenied = 'Local network permission denied. Allow it in your browser and retry. No transport selected.';
+async function localNetworkPermission() {
+  let timer;
+  try {
+    return await Promise.race([
+      (async () => {
+        // Do not probe deprecated combined permission names or weaken browser policy.
+        const result = await globalThis.navigator?.permissions?.query({name:'local-network'});
+        return result?.state ?? 'unknown';
+      })(),
+      new Promise(resolve => {timer = setTimeout(()=>resolve('unknown'),500);})
+    ]);
+  } catch { return 'unknown'; }
+  finally { clearTimeout(timer); }
+}
+const command = (tag, ...words) => {
+  const bytes = new Uint8Array(8 + 4 * words.length), view = new DataView(bytes.buffer);
+  view.setUint32(0, bytes.length - 4);
+  bytes.set([...tag].map(c => c.charCodeAt(0)), 4);
+  words.forEach((v, i) => view.setUint32(8 + i * 4, v));
+  return bytes;
+};
 const BRIDGE = 'http://127.0.0.1:47802';
 const NETWORK_HELP = 'Cannot reach the local bridge. Start it, confirm this app’s origin is allowed, and allow local network access in Chrome or Edge.';
 const ERRORS = {
@@ -65,6 +88,7 @@ export class Feed {
     this.run = null;
     if (current) {
       current.controller.abort();
+      current.closeSocket?.();
       clearInterval(current.timer);
       this.closeDecoder(current);
     }
@@ -80,8 +104,17 @@ export class Feed {
 
   connect(token) {
     this.metrics = null;
-    this.stop(token ? 'Connecting…' : 'Connect the local bridge to start this source.');
-    if (!token) return;
+    if (!token) {
+      this.stop('Connect the local bridge to start this source.');
+      return;
+    }
+    const run = this.begin();
+    if (run) void this.read(run, token);
+  }
+
+  begin() {
+    this.metrics = null;
+    this.stop('Connecting…');
     if (!globalThis.VideoDecoder || !globalThis.EncodedVideoChunk) {
       this.stop('H.264 WebCodecs needs Chrome or Edge on HTTPS or localhost.');
       return;
@@ -94,17 +127,107 @@ export class Feed {
     this.run = run;
     this.onChange(this);
     run.timer = setInterval(() => this.tick(run), 1000);
-    void this.read(run, token);
+    return run;
+  }
+
+  connectDirect() {
+    const address = directAddress(this.address);
+    if (!address) { this.stop('Enter an explicit private IPv4 address and WebSocket port.'); return; }
+    const run = this.begin();
+    if (!run) return;
+    this.openDirect(run, address);
+  }
+
+  connectAuto() {
+    const host = autoHost(this.address);
+    if (!host) { this.stop('Enter one private IPv4 or an explicit .local hostname, without a port.'); return; }
+    const run = this.begin();
+    if (!run) return;
+    run.auto = true;
+    this.status = 'Checking local network permission…';
+    this.onChange(this);
+    void this.checkAuto(run, host);
+  }
+
+  async checkAuto(run, host) {
+    const permission = await localNetworkPermission();
+    if (this.run !== run) return;
+    if (permission === 'denied') { this.stop(permissionDenied); return; }
+    this.status = 'Checking direct WebSocket capability…';
+    this.onChange(this);
+    this.openDirect(run, host + ':' + AUTO_WS_PORT);
+  }
+
+  async autoUnavailable(run) {
+    if (this.run !== run || run.failing) return;
+    run.failing = true;
+    // WebSocket errors are intentionally opaque: a failed HTTP upgrade may be refusal,
+    // a closed port, browser policy or a missing implementation. Do not silently downgrade.
+    const permission = await localNetworkPermission();
+    if (this.run !== run) return;
+    if (permission === 'denied') this.stop(permissionDenied);
+    else if (run.upgraded) this.stop('Direct transport opened but negotiation or streaming failed. No automatic fallback.');
+    else if (permission === 'granted') this.stop('Could not verify a direct WebSocket endpoint (unavailable, unsupported or refused). Use Bridge manually only for a trusted private IP.');
+    else this.stop('Could not verify direct WebSocket access or local-network permission. Check browser permission and the named host. No automatic fallback.');
+  }
+
+  openDirect(run, address) {
+    run.direct = true;
+    const nonce = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
+    const wire = new Wire(nonce);
+    let ws;
+    try {
+      ws = new WebSocket('ws://' + address + '/v1/cast', 'tg-screencast.v5');
+    } catch { if (run.auto) void this.autoUnavailable(run); else this.stop(DIRECT_HELP); return; }
+    ws.binaryType = 'arraybuffer';
+    run.closeSocket = () => {
+      if (ws.readyState === 1 && run.format) {
+        try { ws.send(command('QUIT')); } catch { /* closing */ }
+      }
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      ws.close();
+    };
+    ws.onopen = () => {
+      if (this.run !== run || run.failing) return;
+      run.upgraded = true;
+      this.status = 'Waiting for Screen Cast v5…';
+      this.onChange(this);
+      try {
+        if (ws.protocol !== 'tg-screencast.v5') throw Error('Unsupported WebSocket subprotocol.');
+        ws.send(command('HELO', 5, nonce, 1, 0, 0));
+      } catch (e) { this.stop(e.message); }
+    };
+    ws.onmessage = event => {
+      if (this.run !== run || run.failing) return;
+      try {
+        // Exactly one complete wire record per binary message for this experiment.
+        if (!(event.data instanceof ArrayBuffer)) throw Error('Direct Screen Cast: binary records only.');
+        const bytes = new Uint8Array(event.data);
+        if (bytes.length < 8 || bytes.length > 8_388_612 ||
+            new DataView(bytes.buffer).getUint32(0) !== bytes.length - 4)
+          throw new Error('Invalid direct Screen Cast WebSocket message.');
+        if (run.auto && !run.format && (bytes.length !== 32 || new DataView(bytes.buffer).getUint32(4) !== 0x494e464f))
+          throw new Error('Direct endpoint did not send Screen Cast INFO. No automatic fallback.');
+        this.consume(run, wire, bytes);
+      } catch (e) { this.stop(e.message); }
+    };
+    ws.onerror = () => { if (this.run === run) { if (run.auto) void this.autoUnavailable(run); else this.stop(DIRECT_HELP); } };
+    ws.onclose = () => {
+      if (this.run !== run) return;
+      if (run.auto && !run.upgraded) void this.autoUnavailable(run);
+      else if (!run.failing) this.stop('Direct Screen Cast closed.');
+    };
   }
 
   tick(run) {
     const now = performance.now();
     if (run.lastFrame ? now - run.lastFrame > 6000 : now - run.started > 10000) {
+      if (run.auto && !run.lastFrame) { void this.autoUnavailable(run); return; }
       this.stop(run.lastFrame
         ? 'Video stopped. Check the goggles and Wi-Fi, then reconnect.'
         : run.format
           ? 'No decodable video. Check that the goggles show a live image.'
-          : 'No Screen Cast reply. Check the bridge, goggles address, Wi-Fi and Screen Cast.');
+          : run.direct ? DIRECT_HELP : 'No Screen Cast reply. Check the bridge, goggles address, Wi-Fi and Screen Cast.');
       return;
     }
     if (!run.format) return;
@@ -137,25 +260,7 @@ export class Feed {
         const { value: bytes, done } = await reader.read();
         if (signal.aborted) return;
         if (done) throw new Error('The Screen Cast stream closed.');
-        for (const message of wire.read(bytes)) {
-          if (signal.aborted) return;
-          switch (message.type) {
-            case 'info': {
-              const previous = run.format;
-              if (previous && (previous.width !== message.width || previous.height !== message.height || previous.fps !== message.fps))
-                this.closeDecoder(run);
-              run.format = message;
-              if (!run.lastFrame) {
-                this.status = 'Waiting for an H.264 keyframe…';
-                this.onChange(this);
-              }
-              break;
-            }
-            case 'frame': this.decode(run, message); break;
-            case 'stats': run.reportedDrops = message.dropped; break;
-            case 'end': throw new Error(message.reason ? 'Screen Cast ended: ' + message.reason : 'The goggles ended Screen Cast.');
-          }
-        }
+        this.consume(run, wire, bytes);
       }
     } catch (error) {
       if (this.run === run) this.stop(error.message || 'Screen Cast connection failed.');
@@ -163,6 +268,28 @@ export class Feed {
       if (reader) {
         void reader.cancel().catch(() => {});
         reader.releaseLock();
+      }
+    }
+  }
+
+  consume(run, wire, bytes) {
+    for (const message of wire.read(bytes)) {
+      if (run.controller.signal.aborted) return;
+      switch (message.type) {
+        case 'info': {
+          const previous = run.format;
+          if (previous && (previous.width !== message.width || previous.height !== message.height || previous.fps !== message.fps))
+            this.closeDecoder(run);
+          run.format = message;
+          if (!run.lastFrame) {
+            this.status = 'Waiting for an H.264 keyframe…';
+            this.onChange(this);
+          }
+          break;
+        }
+        case 'frame': this.decode(run, message); break;
+        case 'stats': run.reportedDrops = message.dropped; break;
+        case 'end': throw new Error(message.reason ? 'Screen Cast ended: ' + message.reason : 'The goggles ended Screen Cast.');
       }
     }
   }

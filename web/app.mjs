@@ -1,5 +1,5 @@
 import { Feed, checkBridge } from './feed.mjs';
-import { cropRegion, endpoint } from './wire.mjs';
+import { cropRegion, endpoint, directAddress, autoHost } from './wire.mjs';
 
 const $ = id => document.getElementById(id);
 const storage = {
@@ -33,7 +33,7 @@ function updateTile(tile) {
   const { status, metrics } = feed;
   els.status.textContent = els.status.title = status;
   els.reconnect.hidden = !!feed.run;
-  els.reconnect.disabled = !bridgeToken;
+  els.reconnect.disabled = !feed.direct && !bridgeToken;
   els.placeholder.hidden = !!feed.picture && !!feed.run;
   els.placeholder.textContent = status;
   els.canvas.hidden = !feed.picture || !feed.run;
@@ -98,18 +98,21 @@ function removeTile(tile) {
   // Free the removed canvas backing store.
   tile.els.canvas.width = tile.els.canvas.height = 1;
   if (!tiles.some(other => other.feed === tile.feed)) {
-    feeds.delete(tile.feed.address);
+    feeds.delete(tile.feed.key);
     tile.feed.stop();
   }
   updateGrid();
 }
 
-function addSource(address) {
+function addSource(address, mode = 'bridge') {
   if (tiles.length >= 4) return;
-  let feed = feeds.get(address), start = false;
+  const direct = mode !== 'bridge';
+  const key = mode + ':' + address;
+  let feed = feeds.get(key), start = false;
   if (!feed) {
     feed = new Feed(address, updateFeed, frameReady);
-    feeds.set(address, feed);
+    feed.key = key; feed.direct = direct;
+    feeds.set(key, feed);
     start = true;
   }
   const element = document.createElement('article');
@@ -118,8 +121,8 @@ function addSource(address) {
   head.className = 'tile-head';
   const label = document.createElement('small');
   const ip = document.createElement('span');
-  ip.className = 'address'; ip.textContent = ip.title = address;
-  const reconnect = button('Reconnect', () => feed.connect(bridgeToken), 'reconnect');
+  ip.className = 'address'; ip.textContent = ip.title = mode === 'auto' ? address + ' (Auto)' : direct ? address + ' (WS)' : address;
+  const reconnect = button('Reconnect', () => mode === 'auto' ? feed.connectAuto() : direct ? feed.connectDirect() : feed.connect(bridgeToken), 'reconnect');
   const remove = button('×', () => removeTile(tile), 'remove');
   remove.title = 'Remove tile';
   head.append(label, ip, reconnect, remove);
@@ -147,12 +150,14 @@ function addSource(address) {
   if (feed.picture) paint(tile, feed.picture);
   updateTile(tile);
   updateGrid();
-  if (start && bridgeToken) feed.connect(bridgeToken);
+  if (start && mode === 'auto') feed.connectAuto();
+  else if (start && direct) feed.connectDirect();
+  else if (start && bridgeToken) feed.connect(bridgeToken);
 }
 
 function updateGrid() {
   $('source-count').textContent = tiles.length + ' / 4 sources';
-  $('add-source').disabled = tiles.length >= 4;
+  $('add-source').disabled = $('direct-open').disabled = $('auto-open').disabled = tiles.length >= 4;
   $('grid').dataset.count = tiles.length;
   $('grid').hidden = !tiles.length;
   $('empty').hidden = !!tiles.length;
@@ -258,7 +263,7 @@ $('bridge-close').addEventListener('click', () => $('bridge').close());
 $('bridge').addEventListener('close', () => { $('token').value = ''; });
 $('bridge-disconnect').addEventListener('click', () => {
   bridgeToken = '';
-  for (const feed of feeds.values()) feed.stop('Connect the local bridge to start this source.');
+  for (const feed of feeds.values()) if (!feed.direct) feed.stop('Connect the local bridge to start this source.');
   bridgeState('Bridge not connected');
   $('bridge').close();
 });
@@ -281,7 +286,7 @@ $('bridge-form').addEventListener('submit', async event => {
     if (attempt.signal.aborted) return;
     bridgeToken = proposed;
     bridgeState('Local bridge connected', true);
-    for (const feed of feeds.values()) feed.connect(bridgeToken);
+    for (const feed of feeds.values()) if (!feed.direct) feed.connect(bridgeToken);
     $('bridge').close();
   } catch (error) {
     if (attempt.signal.aborted) return;
@@ -295,10 +300,42 @@ $('bridge-form').addEventListener('submit', async event => {
   }
 });
 
+$('direct-open').addEventListener('click', () => {
+  if (tiles.length >= 4) return;
+  $('direct-address').value = '';
+  $('direct-notice').textContent = '';
+  $('direct-dialog').showModal();
+  $('direct-address').focus();
+});
+$('direct-close').addEventListener('click', () => $('direct-dialog').close());
+$('direct-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const address = directAddress($('direct-address').value);
+  if (!address) { $('direct-notice').textContent = 'Enter a private IPv4 with its explicit WebSocket port.'; return; }
+  $('direct-dialog').close();
+  addSource(address, 'direct');
+});
+
+$('auto-open').addEventListener('click', () => {
+  if (tiles.length >= 4) return;
+  $('auto-address').value = '';
+  $('auto-notice').textContent = '';
+  $('auto-dialog').showModal();
+  $('auto-address').focus();
+});
+$('auto-close').addEventListener('click', () => $('auto-dialog').close());
+$('auto-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const host = autoHost($('auto-address').value);
+  if (!host) { $('auto-notice').textContent = 'Enter a private IPv4 or explicit .local hostname without a port.'; return; }
+  $('auto-dialog').close();
+  addSource(host, 'auto');
+});
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js')
     .then(() => navigator.serviceWorker.ready)
-    .then(() => { $('offline-status').textContent = 'App cached for offline use. Live video still needs the local bridge and goggles.'; })
+    .then(() => { $('offline-status').textContent = 'App cached for offline use. Bridge mode stays available; experimental direct mode needs a compatible listener.'; })
     .catch(() => { $('offline-status').textContent = 'Offline app cache could not be installed.'; });
 } else {
   $('offline-status').textContent = 'Open over HTTPS or localhost to enable offline installation.';

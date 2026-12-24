@@ -59,7 +59,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outl
 }
 .menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; }
 .menu button:last-child { color: var(--blue); }
-.bridge-bar { padding-top: .25rem; padding-bottom: .25rem; font-size: .83rem; }
+.bridge-bar { padding-top: .25rem; padding-bottom: .25rem; font-size: .83rem; flex-wrap: wrap; }
 #bridge-status { color: var(--muted); overflow-wrap: anywhere; }
 #bridge-status[data-ready="true"] { color: #b2e3bf; }
 #bridge-open { margin-left: auto; }

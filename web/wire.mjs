@@ -11,6 +11,25 @@ export function endpoint(value) {
   return octets.join('.') + (port === DEFAULT_PORT ? '' : ':' + port);
 }
 
+// Experimental direct endpoint: keep the original TCP default untouched and require an
+// explicitly entered port rather than assuming a deployed WebSocket listener exists.
+export function directAddress(value) {
+  const clean = endpoint(value);
+  if (!clean || !/:\d+$/.test(value.trim())) return null;
+  return clean.includes(':') ? clean : clean + ':' + DEFAULT_PORT;
+}
+
+// Candidate port for the experimental simulator, not a released goggles protocol.
+export const AUTO_WS_PORT = 47803;
+export function autoHost(value) {
+  const clean = value.trim().toLowerCase();
+  if (clean.includes(':')) return null;
+  const ip = endpoint(clean);
+  if (ip) return ip;
+  // Only an explicitly named single-label mDNS host. No ordinary public DNS names or URLs.
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/.test(clean) ? clean : null;
+}
+
 const INFO = 0x494e464f, FRAM = 0x4652414d, STAT = 0x53544154, DONE = 0x444f4e45;
 const text = new TextDecoder();
 const MAX_RECORD = 8_388_608;

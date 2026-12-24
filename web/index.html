@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#141519">
   <meta name="color-scheme" content="dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http://127.0.0.1:47802; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http://127.0.0.1:47802 ws:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>TinkerGlass Screen Cast</title>
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
@@ -29,6 +29,8 @@
   </header>
   <div class="bridge-bar">
     <span id="bridge-status" role="status">Bridge not connected</span>
+    <button id="auto-open" type="button">Auto Connect…</button>
+    <button id="direct-open" type="button">Try Direct WS…</button>
     <button id="bridge-open" type="button">Connect Bridge…</button>
   </div>
   <main>
@@ -54,6 +56,26 @@
     <ul id="saved-addresses"></ul>
     <p class="hint">Saved in this browser. Forgetting an address does not close its open tiles. Default port: 47800.</p>
     <div class="dialog-actions"><button id="addresses-close" type="button">Done</button></div>
+  </dialog>
+  <dialog id="auto-dialog" aria-labelledby="auto-title">
+    <h2 id="auto-title">Auto Connect (experimental)</h2>
+    <p class="hint">Host test only. Enter one known simulator address. This checks only its experimental WebSocket endpoint, without scanning or using bridge credentials. No automatic downgrade.</p>
+    <form id="auto-form">
+      <label for="auto-address">Private IPv4 or named .local host (no port)</label>
+      <input id="auto-address" maxlength="69" autocomplete="off" spellcheck="false" required>
+      <p class="notice" role="status" id="auto-notice"></p>
+      <div class="dialog-actions"><button type="button" id="auto-close">Close</button><button type="submit" id="auto-connect">Connect</button></div>
+    </form>
+  </dialog>
+  <dialog id="direct-dialog" aria-labelledby="direct-title">
+    <h2 id="direct-title">Experimental Direct WebSocket</h2>
+    <p class="hint">Host test only. Use an explicitly identified synthetic test server, not your goggles. Connects without the desktop bridge. No automatic fallback or saved address.</p>
+    <form id="direct-form">
+      <label for="direct-address">Private IPv4 and explicit port</label>
+      <input id="direct-address" maxlength="24" autocomplete="off" spellcheck="false" required>
+      <p class="notice" role="status" id="direct-notice"></p>
+      <div class="dialog-actions"><button type="button" id="direct-close">Close</button><button type="submit" id="direct-connect">Connect</button></div>
+    </form>
   </dialog>
   <dialog id="bridge" aria-labelledby="bridge-title">
     <h2 id="bridge-title">Local Bridge</h2>
